@@ -1,0 +1,94 @@
+<script setup>
+import { computed, reactive, ref } from 'vue';
+import { formatMoney } from '../lib/budget.js';
+
+const props = defineProps({
+  expenses: { type: Array, required: true },
+  items: { type: Array, required: true },
+  symbol: { type: String, default: '$' },
+  saving: { type: Boolean, default: false },
+});
+const emit = defineEmits(['save', 'remove']);
+
+const today = new Date().toISOString().slice(0, 10);
+const form = reactive({ id: '', date: today, budgetItemId: '', amount: null, note: '' });
+const filterMonth = ref(today.slice(0, 7));
+const keyword = ref('');
+
+const activeItems = computed(() => props.items.filter((i) => i.active));
+const itemLabel = (item) => `${item.category} / ${item.name}`;
+
+const visible = computed(() =>
+  props.expenses
+    .filter((e) => !filterMonth.value || String(e.date).startsWith(filterMonth.value))
+    .filter((e) => !keyword.value || `${e.category} ${e.name} ${e.note}`.includes(keyword.value))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date))),
+);
+const visibleTotal = computed(() => visible.value.reduce((s, e) => s + Number(e.amount || 0), 0));
+
+function submit() {
+  const item = props.items.find((i) => i.id === form.budgetItemId);
+  if (!item) return;
+  emit('save', {
+    id: form.id, date: form.date, budgetItemId: item.id,
+    category: item.category, name: item.name,
+    amount: Number(form.amount), note: form.note,
+  });
+  Object.assign(form, { id: '', date: today, amount: null, note: '' });
+}
+function startEdit(expense) {
+  Object.assign(form, { ...expense });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function confirmRemove(expense) {
+  if (window.confirm(`刪除 ${expense.date} 的「${expense.category} / ${expense.name}」${formatMoney(expense.amount, props.symbol)}？`)) {
+    emit('remove', expense);
+  }
+}
+</script>
+
+<template>
+  <section class="card">
+    <h2>{{ form.id ? '編輯花費' : '記錄花費' }}</h2>
+    <form class="form" @submit.prevent="submit">
+      <label>日期 <input v-model="form.date" type="date" required /></label>
+      <label>預算條目
+        <select v-model="form.budgetItemId" required>
+          <option value="" disabled>請選擇</option>
+          <option v-for="item in activeItems" :key="item.id" :value="item.id">{{ itemLabel(item) }}</option>
+        </select>
+      </label>
+      <label>金額 <input v-model.number="form.amount" type="number" min="0" step="1" required placeholder="0" /></label>
+      <label>備註 <input v-model="form.note" placeholder="選填" /></label>
+      <div class="row">
+        <button class="primary" type="submit" :disabled="saving">{{ form.id ? '儲存修改' : '新增記錄' }}</button>
+        <button v-if="form.id" type="button" @click="Object.assign(form, { id: '', amount: null, note: '' })">取消編輯</button>
+      </div>
+    </form>
+
+    <div class="row spread">
+      <h3>花費明細</h3>
+      <div class="row">
+        <input v-model="filterMonth" type="month" aria-label="篩選月份" />
+        <input v-model="keyword" type="search" placeholder="搜尋關鍵字" />
+      </div>
+    </div>
+    <p class="muted">共 {{ visible.length }} 筆，合計 {{ formatMoney(visibleTotal, symbol) }}</p>
+    <table>
+      <thead><tr><th>日期</th><th>條目</th><th class="num">金額</th><th>備註</th><th></th></tr></thead>
+      <tbody>
+        <tr v-for="expense in visible" :key="expense.id">
+          <td>{{ expense.date }}</td>
+          <td>{{ expense.category }} / {{ expense.name }}</td>
+          <td class="num">{{ formatMoney(expense.amount, symbol) }}</td>
+          <td class="muted">{{ expense.note }}</td>
+          <td class="actions">
+            <button @click="startEdit(expense)">編輯</button>
+            <button class="danger" @click="confirmRemove(expense)">刪除</button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p v-if="visible.length === 0" class="muted">這個篩選條件下沒有花費記錄。</p>
+  </section>
+</template>

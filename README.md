@@ -61,6 +61,7 @@ Google 試算表（私人；BudgetItems / Expenses / Config 三個分頁）
 npm install     # 安裝相依套件
 npm run dev     # 開發伺服器（預設 http://localhost:5173）
 npm test        # 預算計算邏輯測試
+npm run test:e2e  # 真實連結 e2e（連專用測試副本，不進 CI，見 docs/TESTING.md）
 npm run build   # 建置到 dist/
 npm run preview # 預覽建置結果
 ```
@@ -103,6 +104,9 @@ Source** 選 **GitHub Actions**（workflow 也會嘗試自動啟用）。
 │   ├── Code.gs                 # 後端程式（貼進試算表的 Apps Script）
 │   └── appsscript.json         # Apps Script 專案設定（參考用）
 ├── docs/SETUP.md               # 後端設定教學
+├── docs/TESTING.md             # 測試計劃與測試項目（手動 + e2e）
+├── playwright.config.js        # e2e 設定（本機執行，不進 CI）
+├── e2e/                        # 真實連結 e2e（測試副本設定在 test-config.js）
 └── tests/budget.test.js        # 計算邏輯測試
 ```
 

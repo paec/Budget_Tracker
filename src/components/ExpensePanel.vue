@@ -1,6 +1,6 @@
 <script setup>
-import { computed, reactive, ref } from 'vue';
-import { formatMoney } from '../lib/budget.js';
+import { computed, reactive, ref, watch } from 'vue';
+import { formatMoney, itemYear } from '../lib/budget.js';
 
 const props = defineProps({
   expenses: { type: Array, required: true },
@@ -10,13 +10,30 @@ const props = defineProps({
 });
 const emit = defineEmits(['save', 'remove']);
 
-const today = new Date().toISOString().slice(0, 10);
+const now = new Date();
+const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 const form = reactive({ id: '', date: today, budgetItemId: '', amount: null, note: '' });
 const filterMonth = ref(today.slice(0, 7));
 const keyword = ref('');
 
-const activeItems = computed(() => props.items.filter((i) => i.active));
+// 花費對應「花費日期那一年度」的預算條目，跨年度不會記到別年的預算上。
+const formYear = computed(() => Number(String(form.date).slice(0, 4)));
+const yearItems = computed(() =>
+  props.items.filter((i) => i.active && itemYear(i) === formYear.value),
+);
+const selectableItems = computed(() => {
+  const selected = props.items.find((i) => i.id === form.budgetItemId);
+  return selected && !yearItems.value.includes(selected)
+    ? [selected, ...yearItems.value]
+    : yearItems.value;
+});
 const itemLabel = (item) => `${item.category} / ${item.name}`;
+
+// 改日期跨到別的年度時，原本選的條目不屬於那一年就清掉，請重新選。
+watch(formYear, () => {
+  const selected = props.items.find((i) => i.id === form.budgetItemId);
+  if (selected && itemYear(selected) !== formYear.value) form.budgetItemId = '';
+});
 
 const visible = computed(() =>
   props.expenses
@@ -52,10 +69,10 @@ function confirmRemove(expense) {
     <h2>{{ form.id ? '編輯花費' : '記錄花費' }}</h2>
     <form class="form" @submit.prevent="submit">
       <label>日期 <input v-model="form.date" type="date" required /></label>
-      <label>預算條目
+      <label>預算條目（{{ formYear }} 年）
         <select v-model="form.budgetItemId" required>
           <option value="" disabled>請選擇</option>
-          <option v-for="item in activeItems" :key="item.id" :value="item.id">{{ itemLabel(item) }}</option>
+          <option v-for="item in selectableItems" :key="item.id" :value="item.id">{{ itemLabel(item) }}</option>
         </select>
       </label>
       <label>金額 <input v-model.number="form.amount" type="number" min="0" step="1" required placeholder="0" /></label>
@@ -65,6 +82,9 @@ function confirmRemove(expense) {
         <button v-if="form.id" type="button" @click="Object.assign(form, { id: '', amount: null, note: '' })">取消編輯</button>
       </div>
     </form>
+    <p v-if="yearItems.length === 0" class="muted">
+      {{ formYear }} 年還沒有預算條目，先到「預算」分頁按「新增年度」建立 {{ formYear }} 年預算（預設複製前一年度），再回來記錄花費。
+    </p>
 
     <div class="row spread">
       <h3>花費明細</h3>

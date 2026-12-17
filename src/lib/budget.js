@@ -1,8 +1,11 @@
 // 預算計算邏輯（純函式，不碰畫面與網路，方便測試）
 //
 // 資料模型：
-//   BudgetItem { id, category, name, periodMonths, amount, note,
+//   BudgetItem { id, year, category, name, periodMonths, amount, note,
 //                includeInTotal, active, sortOrder }
+//     year：這筆預算屬於哪一年度。每個年度是一份獨立快照：
+//     新增年度時複製前一年度的條目（新 id），之後各年度獨立編輯，
+//     改新年度不會改變舊年度報表的基準。
 //     periodMonths：這筆金額涵蓋幾個月（月繳=1、季繳=3、半年繳=6、
 //     年繳=12、兩年繳=24）。月均 = amount / periodMonths。
 //     includeInTotal=false 表示不計入合計（例如已含在其他項目裡的油錢）。
@@ -17,6 +20,54 @@ export const PERIOD_OPTIONS = [
   { months: 12, label: '年繳' },
   { months: 24, label: '兩年繳' },
 ];
+
+/* ---------- 年度 ---------- */
+
+// 條目所屬年度；舊資料（後端尚未更新）沒有 year 時回傳 null。
+export function itemYear(item) {
+  const year = Number(item && item.year);
+  return Number.isInteger(year) && year > 0 ? year : null;
+}
+
+export function itemsForYear(items, year) {
+  return items.filter((item) => itemYear(item) === Number(year));
+}
+
+// 已建立的預算年度（由小到大）。registeredYears 是後端 Config 裡登記的
+// 年度清單，讓「已建立但還沒有條目」的空年度也存在。
+export function budgetYearsOf(items, registeredYears = []) {
+  const set = new Set();
+  for (const y of registeredYears || []) {
+    const year = Number(y);
+    if (Number.isInteger(year) && year > 0) set.add(year);
+  }
+  for (const item of items) {
+    const year = itemYear(item);
+    if (year) set.add(year);
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+// 新增年度時預設的年份：最新年度 + 1；還沒有任何年度時用今年。
+export function defaultNewBudgetYear(years, now = new Date()) {
+  return years.length ? Math.max(...years) + 1 : now.getFullYear();
+}
+
+// 新增 targetYear 時要複製的來源年度：比它早的最新年度（通常就是前一年）；
+// 沒有更早的年度時回傳 null（建立空年度）。
+export function copySourceYear(years, targetYear) {
+  const earlier = years.filter((y) => y < Number(targetYear));
+  return earlier.length ? Math.max(...earlier) : null;
+}
+
+// 摘要卡片要看哪一年：今年有預算就看今年；還沒建立今年預算時看最近的
+// 已建立年度（避免跨年當下摘要變 0），完全沒有預算時用今年。
+export function summaryYearOf(years, now = new Date()) {
+  const current = now.getFullYear();
+  if (!years.length || years.includes(current)) return current;
+  const earlier = years.filter((y) => y < current);
+  return earlier.length ? Math.max(...earlier) : Math.min(...years);
+}
 
 export function periodLabel(months) {
   const found = PERIOD_OPTIONS.find((p) => p.months === Number(months));
@@ -67,7 +118,10 @@ export function expenseInPeriod(expense, period) {
 
 // 依大類彙總報表列：{ category, budget, actual, remaining, usage,
 //                     items: [{ item, budget, actual, ... }] }
-export function buildReport(items, expenses, categories, period, now = new Date()) {
+// 預算基準只用 period.year 那一年度的條目，改其他年度不影響這份報表。
+// （沒有 year 的舊條目視為適用所有年度，僅供後端未更新時的相容。）
+export function buildReport(allItems, expenses, categories, period, now = new Date()) {
+  const items = allItems.filter((i) => itemYear(i) === null || itemYear(i) === Number(period.year));
   const itemById = new Map(items.map((i) => [i.id, i]));
   const actualByItem = new Map();
   const orphanActual = new Map(); // 條目已刪除的花費，依快照大類歸戶

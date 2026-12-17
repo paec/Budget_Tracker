@@ -10,6 +10,13 @@
  * - 首次執行時若 BudgetItems 是空的，會自動從你原本的預算表
  *   （含「大類 / 項目名稱 / 計費頻率 / 輸入金額」欄位的分頁）匯入條目，
  *   原本的分頁不會被修改。
+ * - 預算依年度分開：BudgetItems 每列有 year 欄位，每個年度是一份獨立
+ *   快照。新增年度（createBudgetYear）會複製前一年度的全部條目（新 id），
+ *   之後各年度獨立編輯，舊年度報表基準不變。已建立的年度清單存在
+ *   Config 的 budgetYears，讓還沒有條目的空年度也存在。
+ * - 舊版遷移：BudgetItems 沒有 year 欄位或 year 空白的既有條目，
+ *   會在第一次執行新版時自動補上「今年」；若既有預算其實屬於其他年度，
+ *   直接在試算表把 year 欄改成正確年份即可。
  */
 
 var SHEETS = {
@@ -19,7 +26,8 @@ var SHEETS = {
 };
 
 var HEADERS = {
-  BudgetItems: ['id', 'category', 'name', 'periodMonths', 'amount', 'note', 'includeInTotal', 'active', 'sortOrder', 'updatedAt'],
+  // year 加在最後一欄，舊版試算表遷移時只需在尾端補欄位、不動既有欄位順序。
+  BudgetItems: ['id', 'category', 'name', 'periodMonths', 'amount', 'note', 'includeInTotal', 'active', 'sortOrder', 'updatedAt', 'year'],
   Expenses: ['id', 'date', 'budgetItemId', 'category', 'name', 'amount', 'note', 'createdAt', 'updatedAt'],
   Config: ['key', 'value'],
 };
@@ -49,34 +57,39 @@ function doPost(e) {
     var request = JSON.parse(e.postData.contents);
     checkPassphrase_(request.passphrase);
     var payload = request.payload || {};
-    var result;
-    switch (request.action) {
-      case 'bootstrap':
-        result = withLock_(function () {
-          var seeded = ensureWorkbook_();
-          var data = readAll_();
+    var result = withLock_(function () {
+      // 每個操作前先確保分頁結構與年度遷移完成（冪等，個人試算表成本很低）。
+      var seeded = ensureWorkbook_();
+      var data;
+      switch (request.action) {
+        case 'bootstrap':
+          data = readAll_();
           data.seeded = seeded;
           return data;
-        });
-        break;
-      case 'saveBudgetItem':
-        result = withLock_(function () { saveBudgetItem_(payload.item); return readAll_(); });
-        break;
-      case 'deleteBudgetItem':
-        result = withLock_(function () { deleteRowById_(SHEETS.budget, payload.id); return readAll_(); });
-        break;
-      case 'saveExpense':
-        result = withLock_(function () { saveExpense_(payload.expense); return readAll_(); });
-        break;
-      case 'deleteExpense':
-        result = withLock_(function () { deleteRowById_(SHEETS.expenses, payload.id); return readAll_(); });
-        break;
-      case 'saveCategories':
-        result = withLock_(function () { saveCategories_(payload.categories); return readAll_(); });
-        break;
-      default:
-        throw new Error('未知操作：' + request.action);
-    }
+        case 'saveBudgetItem':
+          saveBudgetItem_(payload.item);
+          return readAll_();
+        case 'deleteBudgetItem':
+          deleteRowById_(SHEETS.budget, payload.id);
+          return readAll_();
+        case 'createBudgetYear':
+          var created = createBudgetYear_(payload.year);
+          data = readAll_();
+          data.createdYear = created;
+          return data;
+        case 'saveExpense':
+          saveExpense_(payload.expense);
+          return readAll_();
+        case 'deleteExpense':
+          deleteRowById_(SHEETS.expenses, payload.id);
+          return readAll_();
+        case 'saveCategories':
+          saveCategories_(payload.categories);
+          return readAll_();
+        default:
+          throw new Error('未知操作：' + request.action);
+      }
+    });
     return json_({ ok: true, result: result });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -105,7 +118,10 @@ function sha256Hex_(text) {
 
 /* ---------- 工作表結構與種子匯入 ---------- */
 
-/** 建立需要的分頁；BudgetItems 為空時嘗試從原預算表匯入。回傳是否匯入。 */
+/**
+ * 建立需要的分頁、補齊缺少的欄位（舊版遷移）、BudgetItems 為空時
+ * 嘗試從原預算表匯入。回傳是否匯入。
+ */
 function ensureWorkbook_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   Object.keys(SHEETS).forEach(function (key) {
@@ -115,8 +131,20 @@ function ensureWorkbook_() {
     if (sheet.getLastRow() === 0) {
       sheet.getRange(1, 1, 1, HEADERS[name].length).setValues([HEADERS[name]]);
       sheet.setFrozenRows(1);
+      return;
     }
+    // 舊版分頁缺新欄位（例如 year）時補在尾端，不動既有欄位順序。
+    var header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]
+      .map(function (c) { return String(c).trim(); });
+    HEADERS[name].forEach(function (col) {
+      if (header.indexOf(col) === -1) {
+        header.push(col);
+        sheet.getRange(1, header.length).setValue(col);
+      }
+    });
   });
+
+  migrateBudgetYears_();
 
   var budgetSheet = ss.getSheetByName(SHEETS.budget);
   if (budgetSheet.getLastRow() > 1) return false;
@@ -125,13 +153,49 @@ function ensureWorkbook_() {
   if (!seed || seed.items.length === 0) return false;
 
   var now = new Date().toISOString();
+  var year = currentYear_();
   var rows = seed.items.map(function (item, index) {
     return [Utilities.getUuid(), item.category, item.name, item.periodMonths, item.amount,
-      item.note, item.includeInTotal, true, index + 1, now];
+      item.note, item.includeInTotal, true, index + 1, now, year];
   });
   budgetSheet.getRange(2, 1, rows.length, HEADERS.BudgetItems.length).setValues(rows);
   if (!readCategories_().length) saveCategories_(seed.categories);
+  registerBudgetYear_(year);
   return true;
+}
+
+/** 既有條目 year 空白時補今年，並把條目出現的年度登記到 Config。 */
+function migrateBudgetYears_() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.budget);
+  if (sheet.getLastRow() < 2) return;
+  var values = sheet.getDataRange().getValues();
+  var header = values[0].map(function (c) { return String(c).trim(); });
+  var yearCol = header.indexOf('year');
+  if (yearCol === -1) return; // ensureWorkbook_ 已先補欄位，正常不會走到這裡
+
+  var year = currentYear_();
+  var changed = false;
+  var years = [];
+  for (var i = 1; i < values.length; i++) {
+    if (!String(values[i][0] || '').trim()) continue;
+    var rowYear = Number(values[i][yearCol]);
+    if (!rowYear || rowYear < 2000 || rowYear > 2100) {
+      values[i][yearCol] = year;
+      rowYear = year;
+      changed = true;
+    }
+    if (years.indexOf(rowYear) === -1) years.push(rowYear);
+  }
+  if (changed) {
+    var column = values.slice(1).map(function (row) { return [row[yearCol]]; });
+    sheet.getRange(2, yearCol + 1, column.length, 1).setValues(column);
+  }
+  years.forEach(registerBudgetYear_);
+}
+
+function currentYear_() {
+  var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+  return Number(Utilities.formatDate(new Date(), tz, 'yyyy'));
 }
 
 /** 在原有分頁中找含「大類/項目名稱/計費頻率/輸入金額」表頭的表格並解析。 */
@@ -197,6 +261,7 @@ function readAll_() {
   var budgetItems = readRows_(SHEETS.budget).map(function (row) {
     return {
       id: String(row.id),
+      year: Number(row.year) || currentYear_(),
       category: String(row.category || ''),
       name: String(row.name || ''),
       periodMonths: Number(row.periodMonths) || 1,
@@ -224,7 +289,17 @@ function readAll_() {
       if (categories.indexOf(item.category) === -1) categories.push(item.category);
     });
   }
-  return { categories: categories, budgetItems: budgetItems, expenses: expenses };
+  var budgetYears = readBudgetYears_();
+  budgetItems.forEach(function (item) {
+    if (budgetYears.indexOf(item.year) === -1) budgetYears.push(item.year);
+  });
+  budgetYears.sort(function (a, b) { return a - b; });
+  return {
+    categories: categories,
+    budgetYears: budgetYears,
+    budgetItems: budgetItems,
+    expenses: expenses,
+  };
 }
 
 function readRows_(sheetName) {
@@ -241,19 +316,29 @@ function readRows_(sheetName) {
     });
 }
 
-function readCategories_() {
+function readConfigJson_(key) {
   var rows = readRows_(SHEETS.config);
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].key) === 'categories') {
+    if (String(rows[i].key) === key) {
       try {
         var parsed = JSON.parse(String(rows[i].value || '[]'));
-        return Array.isArray(parsed) ? parsed.map(String) : [];
+        return Array.isArray(parsed) ? parsed : [];
       } catch (e) {
         return [];
       }
     }
   }
   return [];
+}
+
+function readCategories_() {
+  return readConfigJson_('categories').map(String);
+}
+
+function readBudgetYears_() {
+  return readConfigJson_('budgetYears')
+    .map(Number)
+    .filter(function (y) { return y >= 2000 && y <= 2100; });
 }
 
 function toBool_(value, fallback) {
@@ -280,13 +365,65 @@ function saveBudgetItem_(item) {
   if (!category || !name) throw new Error('大類與項目名稱不能空白。');
   if (!isFinite(amount) || amount < 0) throw new Error('金額必須是 0 以上的數字。');
   if (!isFinite(periodMonths) || periodMonths <= 0) throw new Error('計費頻率不正確。');
+  var year = Number(item.year) || currentYear_(); // 舊版前端沒帶 year 時視為今年
+  if (year < 2000 || year > 2100) throw new Error('預算年度不正確。');
 
   var row = [
     item.id || Utilities.getUuid(), category, name, periodMonths, amount,
     String(item.note || ''), item.includeInTotal !== false, item.active !== false,
-    Number(item.sortOrder) || 0, new Date().toISOString(),
+    Number(item.sortOrder) || 0, new Date().toISOString(), year,
   ];
   upsertRow_(SHEETS.budget, row);
+  registerBudgetYear_(year);
+}
+
+/**
+ * 新增一個年度的預算：複製「比新年度早、且有條目的最新年度」的全部條目
+ * （新 id，其餘欄位相同），之後各年度獨立編輯。沒有可複製的年度時
+ * 建立空年度。回傳 { year, sourceYear, copied }。
+ */
+function createBudgetYear_(yearValue) {
+  var year = Number(yearValue);
+  if (!year || year % 1 !== 0 || year < 2000 || year > 2100) {
+    throw new Error('預算年度不正確。');
+  }
+  var existing = readAll_().budgetYears;
+  if (existing.indexOf(year) !== -1) {
+    throw new Error(year + ' 年預算已存在。');
+  }
+
+  var items = readRows_(SHEETS.budget);
+  var sourceYear = null;
+  items.forEach(function (row) {
+    var rowYear = Number(row.year);
+    if (rowYear && rowYear < year && (sourceYear === null || rowYear > sourceYear)) {
+      sourceYear = rowYear;
+    }
+  });
+
+  var copied = 0;
+  if (sourceYear !== null) {
+    var now = new Date().toISOString();
+    var rows = items
+      .filter(function (row) { return Number(row.year) === sourceYear; })
+      .sort(function (a, b) { return (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0); })
+      .map(function (row) {
+        return [
+          Utilities.getUuid(), String(row.category || ''), String(row.name || ''),
+          Number(row.periodMonths) || 1, Number(row.amount) || 0, String(row.note || ''),
+          toBool_(row.includeInTotal, true), toBool_(row.active, true),
+          Number(row.sortOrder) || 0, now, year,
+        ];
+      });
+    if (rows.length) {
+      var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.budget);
+      sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, HEADERS.BudgetItems.length)
+        .setValues(rows);
+      copied = rows.length;
+    }
+  }
+  registerBudgetYear_(year);
+  return { year: year, sourceYear: sourceYear, copied: copied };
 }
 
 function saveExpense_(expense) {
@@ -310,15 +447,28 @@ function saveExpense_(expense) {
 function saveCategories_(categories) {
   if (!Array.isArray(categories)) throw new Error('大類清單格式不正確。');
   var cleaned = categories.map(function (c) { return String(c).trim(); }).filter(Boolean);
+  saveConfigValue_('categories', JSON.stringify(cleaned));
+}
+
+/** 把年度登記到 Config 的 budgetYears（已登記就不重複寫）。 */
+function registerBudgetYear_(year) {
+  var years = readBudgetYears_();
+  if (years.indexOf(year) !== -1) return;
+  years.push(year);
+  years.sort(function (a, b) { return a - b; });
+  saveConfigValue_('budgetYears', JSON.stringify(years));
+}
+
+function saveConfigValue_(key, value) {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.config);
   var values = sheet.getDataRange().getValues();
   for (var i = 1; i < values.length; i++) {
-    if (String(values[i][0]) === 'categories') {
-      sheet.getRange(i + 1, 2).setValue(JSON.stringify(cleaned));
+    if (String(values[i][0]) === key) {
+      sheet.getRange(i + 1, 2).setValue(value);
       return;
     }
   }
-  sheet.appendRow(['categories', JSON.stringify(cleaned)]);
+  sheet.appendRow([key, value]);
 }
 
 function findRow_(sheetName, id) {

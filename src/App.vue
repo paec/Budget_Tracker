@@ -2,9 +2,9 @@
 // 畫面分區（看 template 就能掌握整頁結構）：
 //   頁首（標題 + 分頁導覽）
 //   未連接 → SetupGate 連接表單
-//   已連接 → SummaryCards 摘要卡片
-//            分頁：BudgetTable 預算 / ExpensePanel 花費 /
-//                  ReportPanel 報表 / SettingsPanel 設定
+//   已連接 → SummaryCards 摘要卡片（今年預算；未建立今年時看最近年度）
+//            分頁：BudgetTable 預算（依年度切換，新增年度複製前一年度）/
+//                  ExpensePanel 花費 / ReportPanel 報表 / SettingsPanel 設定
 import { computed, onMounted, ref } from 'vue';
 import BudgetTable from './components/BudgetTable.vue';
 import ExpensePanel from './components/ExpensePanel.vue';
@@ -13,6 +13,7 @@ import SettingsPanel from './components/SettingsPanel.vue';
 import SetupGate from './components/SetupGate.vue';
 import SummaryCards from './components/SummaryCards.vue';
 import { callApi, clearPassphrase, loadRuntimeConfig, loadSavedConnection, saveConnection } from './lib/api.js';
+import { budgetYearsOf, copySourceYear, itemsForYear, summaryYearOf } from './lib/budget.js';
 import { demoData } from './lib/demo.js';
 
 const config = ref({ apiUrl: '', title: '預算追蹤', currencySymbol: '$' });
@@ -27,9 +28,17 @@ const tab = ref('budget');
 
 const categories = ref([]);
 const budgetItems = ref([]);
+const budgetYears = ref([]);
 const expenses = ref([]);
+const selectedYear = ref(new Date().getFullYear());
+let preferredYear = null; // 剛建立的年度，資料回來後切換過去看
 
 const symbol = computed(() => config.value.currencySymbol || '$');
+const selectedYearItems = computed(() => itemsForYear(budgetItems.value, selectedYear.value));
+// 新增年度時可複製的來源：有條目的年度（空年度複製過去也沒有東西）。
+const copyableYears = computed(() => budgetYearsOf(budgetItems.value));
+const summaryYear = computed(() => summaryYearOf(budgetYears.value));
+const summaryItems = computed(() => itemsForYear(budgetItems.value, summaryYear.value));
 const effectiveApiUrl = computed(() => connection.value.apiUrl || config.value.apiUrl || '');
 
 onMounted(async () => {
@@ -76,8 +85,22 @@ function startDemo() {
 
 function applyData(result) {
   categories.value = result.categories || [];
-  budgetItems.value = result.budgetItems || [];
+  // 後端尚未更新到年度版時條目沒有 year，先視為今年預算，介面照常可用；
+  // 更新 Code.gs 後後端會補上 year 並支援新增年度。
+  const currentYear = new Date().getFullYear();
+  budgetItems.value = (result.budgetItems || []).map((item) => ({
+    ...item,
+    year: Number(item.year) || currentYear,
+  }));
+  const years = budgetYearsOf(budgetItems.value, result.budgetYears);
+  budgetYears.value = years.length ? years : [currentYear];
   expenses.value = result.expenses || [];
+  if (preferredYear && budgetYears.value.includes(preferredYear)) {
+    selectedYear.value = preferredYear;
+  } else if (!budgetYears.value.includes(selectedYear.value)) {
+    selectedYear.value = summaryYearOf(budgetYears.value);
+  }
+  preferredYear = null;
 }
 
 // 所有寫入都走這裡：示範模式只改記憶體，正式模式呼叫後端後以回傳資料為準。
@@ -127,6 +150,29 @@ const saveCategories = (next) =>
     categories.value = next;
   });
 
+// 新增年度：後端複製前一年度（比新年度早、且有條目的最新年度）的全部條目，
+// 示範模式在記憶體裡做同樣的複製。建立後切換到新年度。
+async function createBudgetYear(year) {
+  const sourceYear = copySourceYear(copyableYears.value, year);
+  preferredYear = year;
+  await mutate('createBudgetYear', { year }, () => {
+    const copies = sourceYear
+      ? itemsForYear(budgetItems.value, sourceYear).map((item, index) => ({
+          ...item, id: `demo-${year}-${index + 1}-${Date.now()}`, year,
+        }))
+      : [];
+    budgetItems.value = [...budgetItems.value, ...copies];
+    budgetYears.value = [...budgetYears.value, year].sort((a, b) => a - b);
+    selectedYear.value = year;
+  });
+  preferredYear = null;
+  if (!error.value) {
+    notice.value = sourceYear
+      ? `已建立 ${year} 年預算（複製 ${sourceYear} 年條目），之後編輯 ${year} 年不會影響 ${sourceYear} 年。`
+      : `已建立 ${year} 年預算。`;
+  }
+}
+
 async function reload() {
   if (demoMode.value) return startDemo();
   await connect({ apiUrl: effectiveApiUrl.value, passphrase: connection.value.passphrase });
@@ -159,7 +205,7 @@ function logout() {
     />
 
     <template v-else>
-      <SummaryCards :items="budgetItems" :expenses="expenses" :symbol="symbol" />
+      <SummaryCards :items="summaryItems" :expenses="expenses" :year="summaryYear" :symbol="symbol" />
 
       <nav class="tabs">
         <button :class="{ active: tab === 'budget' }" @click="tab = 'budget'">預算</button>
@@ -173,8 +219,11 @@ function logout() {
 
       <BudgetTable
         v-if="tab === 'budget'"
-        :items="budgetItems" :categories="categories" :symbol="symbol" :saving="saving"
+        :items="selectedYearItems" :categories="categories"
+        :year="selectedYear" :years="budgetYears" :copyable-years="copyableYears"
+        :symbol="symbol" :saving="saving"
         @save="saveBudgetItem" @remove="removeBudgetItem"
+        @change-year="selectedYear = $event" @create-year="createBudgetYear"
       />
       <ExpensePanel
         v-else-if="tab === 'expenses'"
@@ -183,7 +232,8 @@ function logout() {
       />
       <ReportPanel
         v-else-if="tab === 'report'"
-        :items="budgetItems" :expenses="expenses" :categories="categories" :symbol="symbol"
+        :items="budgetItems" :expenses="expenses" :categories="categories"
+        :years="budgetYears" :symbol="symbol"
       />
       <SettingsPanel
         v-else

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { annualBudget, buildReport, monthlyBudget, totalAnnualBudget } from '../src/lib/budget.js';
+import {
+  annualBudget, budgetYearsOf, buildReport, copySourceYear, defaultNewBudgetYear,
+  itemsForYear, monthlyBudget, summaryYearOf, totalAnnualBudget,
+} from '../src/lib/budget.js';
 
 const items = [
   { id: 'a', category: '居住', name: '房租', periodMonths: 1, amount: 13000, includeInTotal: true, active: true, sortOrder: 1 },
@@ -44,5 +47,49 @@ describe('報表', () => {
     const report = buildReport(items, expenses, ['居住'], { mode: 'month', year: 2026, month: 3 });
     assert.equal(report.totalActual, 13000);
     assert.ok(Math.abs(report.totalBudget - (13000 + 11000 / 12 + 8900 / 24)) < 1e-9);
+  });
+});
+
+describe('年度預算', () => {
+  // 同一項目在兩個年度金額不同（2027 房租調漲），各年度是獨立快照。
+  const yearlyItems = [
+    { id: 'rent-2026', year: 2026, category: '居住', name: '房租', periodMonths: 1, amount: 13000, includeInTotal: true, active: true, sortOrder: 1 },
+    { id: 'rent-2027', year: 2027, category: '居住', name: '房租', periodMonths: 1, amount: 15000, includeInTotal: true, active: true, sortOrder: 1 },
+  ];
+  const yearlyExpenses = [
+    { id: 'y1', date: '2026-06-01', budgetItemId: 'rent-2026', category: '居住', name: '房租', amount: 13000 },
+    { id: 'y2', date: '2027-06-01', budgetItemId: 'rent-2027', category: '居住', name: '房租', amount: 15000 },
+  ];
+
+  it('報表只用該年度預算當基準，改新年度不影響舊年度', () => {
+    const report2026 = buildReport(yearlyItems, yearlyExpenses, ['居住'], { mode: 'year', year: 2026 });
+    assert.equal(report2026.totalBudget, 13000 * 12);
+    assert.equal(report2026.totalActual, 13000);
+    const report2027 = buildReport(yearlyItems, yearlyExpenses, ['居住'], { mode: 'year', year: 2027 });
+    assert.equal(report2027.totalBudget, 15000 * 12);
+    assert.equal(report2027.totalActual, 15000);
+  });
+
+  it('itemsForYear 與 budgetYearsOf（含空年度登記）', () => {
+    assert.deepEqual(itemsForYear(yearlyItems, 2027).map((i) => i.id), ['rent-2027']);
+    assert.deepEqual(budgetYearsOf(yearlyItems, [2028]), [2026, 2027, 2028]);
+    assert.deepEqual(budgetYearsOf([], []), []);
+  });
+
+  it('新增年度預設年份與複製來源（前一年度）', () => {
+    assert.equal(defaultNewBudgetYear([2026], new Date(2026, 11, 17)), 2027);
+    assert.equal(defaultNewBudgetYear([], new Date(2026, 11, 17)), 2026);
+    assert.equal(copySourceYear([2025, 2026], 2027), 2026);
+    // 跳過一年建立時，複製比新年度早的最新年度。
+    assert.equal(copySourceYear([2025, 2026], 2028), 2026);
+    assert.equal(copySourceYear([2026], 2026), null);
+    assert.equal(copySourceYear([], 2027), null);
+  });
+
+  it('摘要年度：今年未建立時看最近已建立年度', () => {
+    assert.equal(summaryYearOf([2026, 2027], new Date(2027, 0, 1)), 2027);
+    assert.equal(summaryYearOf([2026], new Date(2027, 0, 1)), 2026);
+    assert.equal(summaryYearOf([2028], new Date(2027, 0, 1)), 2028);
+    assert.equal(summaryYearOf([], new Date(2027, 0, 1)), 2027);
   });
 });

@@ -6,16 +6,18 @@ const props = defineProps({
   items: { type: Array, required: true },
   expenses: { type: Array, required: true },
   categories: { type: Array, required: true },
+  years: { type: Array, default: () => [] },
   symbol: { type: String, default: '$' },
 });
 
 const now = new Date();
 const period = reactive({ mode: 'year', year: now.getFullYear(), month: now.getMonth() + 1 });
 const years = computed(() => {
-  const set = new Set([now.getFullYear()]);
+  const set = new Set([now.getFullYear(), ...props.years]);
   for (const e of props.expenses) set.add(Number(String(e.date).slice(0, 4)));
   return [...set].sort((a, b) => b - a);
 });
+const hasBudgetForYear = computed(() => props.years.includes(period.year));
 const report = computed(() => buildReport(props.items, props.expenses, props.categories, period));
 const barWidth = (usage) => `${Math.min(100, Math.max(0, (isFinite(usage) ? usage : 1) * 100))}%`;
 </script>
@@ -42,7 +44,10 @@ const barWidth = (usage) => `${Math.min(100, Math.max(0, (isFinite(usage) ? usag
       期間預算 {{ formatMoney(report.totalBudget, symbol) }}，已花費
       {{ formatMoney(report.totalActual, symbol) }}（{{ formatPercent(report.totalUsage) }}），
       剩餘 <strong :class="{ over: report.totalRemaining < 0 }">{{ formatMoney(report.totalRemaining, symbol) }}</strong>。
-      年繳等非月繳項目以月均攤提計算期間預算。
+      預算基準為 {{ period.year }} 年預算；年繳等非月繳項目以月均攤提計算期間預算。
+    </p>
+    <p v-if="!hasBudgetForYear" class="muted">
+      尚未建立 {{ period.year }} 年預算，所以期間預算為 0；到「預算」分頁按「新增年度」建立（預設複製前一年度）。
     </p>
 
     <div v-for="row in report.rows" :key="row.category" class="group">

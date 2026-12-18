@@ -2,7 +2,7 @@
 // 畫面分區（看 template 就能掌握整頁結構）：
 //   頁首（標題 + 分頁導覽）
 //   未連接 → SetupGate 連接表單
-//   已連接 → SummaryCards 摘要卡片（今年預算；未建立今年時看最近年度）
+//   已連接 → SummaryCards 摘要卡片（跟著預算年度選單的 selectedYear 切換）
 //            分頁：BudgetTable 預算（依年度切換，新增年度複製前一年度）/
 //                  ExpensePanel 花費 / ReportPanel 報表 / SettingsPanel 設定
 import { computed, onMounted, ref } from 'vue';
@@ -13,7 +13,7 @@ import SettingsPanel from './components/SettingsPanel.vue';
 import SetupGate from './components/SetupGate.vue';
 import SummaryCards from './components/SummaryCards.vue';
 import { callApi, clearPassphrase, loadRuntimeConfig, loadSavedConnection, saveConnection } from './lib/api.js';
-import { budgetYearsOf, copySourceYear, itemsForYear, summaryYearOf } from './lib/budget.js';
+import { budgetYearsOf, copySourceYear, defaultSelectedYearOf, itemsForYear } from './lib/budget.js';
 import { demoData } from './lib/demo.js';
 
 const config = ref({ apiUrl: '', title: '預算追蹤', currencySymbol: '$' });
@@ -37,8 +37,6 @@ const symbol = computed(() => config.value.currencySymbol || '$');
 const selectedYearItems = computed(() => itemsForYear(budgetItems.value, selectedYear.value));
 // 新增年度時可複製的來源：有條目的年度（空年度複製過去也沒有東西）。
 const copyableYears = computed(() => budgetYearsOf(budgetItems.value));
-const summaryYear = computed(() => summaryYearOf(budgetYears.value));
-const summaryItems = computed(() => itemsForYear(budgetItems.value, summaryYear.value));
 const effectiveApiUrl = computed(() => connection.value.apiUrl || config.value.apiUrl || '');
 
 onMounted(async () => {
@@ -98,7 +96,7 @@ function applyData(result) {
   if (preferredYear && budgetYears.value.includes(preferredYear)) {
     selectedYear.value = preferredYear;
   } else if (!budgetYears.value.includes(selectedYear.value)) {
-    selectedYear.value = summaryYearOf(budgetYears.value);
+    selectedYear.value = defaultSelectedYearOf(budgetYears.value);
   }
   preferredYear = null;
 }
@@ -205,7 +203,7 @@ function logout() {
     />
 
     <template v-else>
-      <SummaryCards :items="summaryItems" :expenses="expenses" :year="summaryYear" :symbol="symbol" />
+      <SummaryCards :items="selectedYearItems" :expenses="expenses" :year="selectedYear" :symbol="symbol" />
 
       <nav class="tabs">
         <button :class="{ active: tab === 'budget' }" @click="tab = 'budget'">預算</button>

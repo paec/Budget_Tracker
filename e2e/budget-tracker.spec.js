@@ -21,7 +21,7 @@ const ITEM_C = `E2E-${runId}-不計項目`;
 const NOTE_A = `E2E-${runId}-花費A`;
 const NOTE_B = `E2E-${runId}-花費B`;
 
-const state = { yearsBefore: [] };
+const state = { yearsBefore: [], summaryBase: null, summaryCopySpent: null };
 let baseYear; // 本次執行建立的第一個假年度（beforeAll 挑選）
 let copyYear; // 本次執行建立的第二個假年度（複製 baseYear）
 let page;
@@ -86,6 +86,38 @@ async function selectBudgetYear(year) {
 async function yearOptions() {
   return page.getByLabel('預算年度').locator('option')
     .evaluateAll((options) => options.map((o) => Number(o.value)));
+}
+
+// 頂部四張摘要卡片。種子條目的總額未知，所以情境用「建立假年度當下的
+// 摘要」當基準，再驗證新增/編輯已知金額條目與切換年度造成的差額。
+async function summaryCards() {
+  const cards = await page.locator('section.cards .card').evaluateAll((elements) =>
+    elements.map((card) => ({
+      label: card.querySelector('span')?.textContent.trim(),
+      value: Number(card.querySelector('strong')?.textContent.replace(/[^0-9-]/g, '')),
+    })));
+  return {
+    annualLabel: cards[0]?.label,
+    annual: cards[0]?.value,
+    monthly: cards[1]?.value,
+    spentLabel: cards[2]?.label,
+    spent: cards[2]?.value,
+    remainingLabel: cards[3]?.label,
+    remaining: cards[3]?.value,
+  };
+}
+
+async function expectSummary({ year, annual, monthly, spent, remaining }) {
+  await expect.poll(async () => {
+    const summary = await summaryCards();
+    return [
+      summary.annualLabel, summary.annual, summary.monthly,
+      summary.spentLabel, summary.spent, summary.remainingLabel, summary.remaining,
+    ];
+  }, { timeout: 30_000 }).toEqual([
+    `${year} 年預算合計`, annual, monthly,
+    `${year} 年已花費`, spent, `${year} 年剩餘`, remaining,
+  ]);
 }
 
 async function addBudgetItem({ name, amount, includeInTotal = true }) {
@@ -233,6 +265,10 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await page.getByRole('button', { name: `建立 ${baseYear} 年預算` }).click();
     await expect(page.getByRole('heading', { name: `${baseYear} 年預算條目` }))
       .toBeVisible();
+    // 摘要要跟著切到剛建立的年度；先記下複製過來的種子總額當基準。
+    await expect.poll(async () => (await summaryCards()).annualLabel)
+      .toBe(`${baseYear} 年預算合計`);
+    state.summaryBase = await summaryCards();
   });
 
   test('新增預算條目：月繳換算與不計入合計標籤', async () => {
@@ -241,6 +277,15 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await addBudgetItem({ name: ITEM_B, amount: 500 });
     await addBudgetItem({ name: ITEM_C, amount: 9999, includeInTotal: false });
     await expect(rowWith(ITEM_C)).toContainText('不計');
+    // A 1,000 + B 500 月繳 = 年預算 +18,000、月均 +1,500；
+    // C 不計入合計，摘要不能把它的 9,999/月算進去。
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual + 18_000,
+      monthly: state.summaryBase.monthly + 1_500,
+      spent: state.summaryBase.spent,
+      remaining: state.summaryBase.remaining + 18_000,
+    });
   });
 
   test('編輯條目金額，重新載入後仍在（持久化）', async () => {
@@ -257,6 +302,15 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await selectBudgetYear(baseYear);
     await expect(rowWith(ITEM_A)).toContainText('$1,500');
     await expect(rowWith(ITEM_A)).toContainText('$18,000');
+    // 重新載入後切回 baseYear，摘要也要切回來：A 改 1,500 後
+    // 年預算基準 +24,000（A 18,000 + B 6,000）、月均 +2,000。
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual + 24_000,
+      monthly: state.summaryBase.monthly + 2_000,
+      spent: state.summaryBase.spent,
+      remaining: state.summaryBase.remaining + 24_000,
+    });
   });
 
   test('再新增下一個假年度複製上一年度，且各年度獨立編輯', async () => {
@@ -271,7 +325,26 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await expect(rowWith(ITEM_A)).toContainText('$1,500');
     await expect(rowWith(ITEM_B)).toContainText('$500');
     await expect(rowWith(ITEM_C)).toContainText('不計');
+    // 摘要跟著切到 copyYear，複製過來的年預算/月均與 baseYear 相同。
+    await expect.poll(async () => (await summaryCards()).annualLabel)
+      .toBe(`${copyYear} 年預算合計`);
+    state.summaryCopySpent = (await summaryCards()).spent;
+    await expectSummary({
+      year: copyYear,
+      annual: state.summaryBase.annual + 24_000,
+      monthly: state.summaryBase.monthly + 2_000,
+      spent: state.summaryCopySpent,
+      remaining: state.summaryBase.annual + 24_000 - state.summaryCopySpent,
+    });
     await editBudgetItemAmount(ITEM_A, 2000);
+    // 只改 copyYear 的 A（1,500 → 2,000/月）：摘要年預算再 +6,000。
+    await expectSummary({
+      year: copyYear,
+      annual: state.summaryBase.annual + 30_000,
+      monthly: state.summaryBase.monthly + 2_500,
+      spent: state.summaryCopySpent,
+      remaining: state.summaryBase.annual + 30_000 - state.summaryCopySpent,
+    });
 
     // 重複建立同一個年度要被擋下。
     await page.getByRole('button', { name: /新增年度/ }).click();
@@ -281,10 +354,18 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
       .toBeDisabled();
     await page.getByRole('button', { name: '取消' }).click();
 
-    // 改 copyYear 不影響 baseYear。
+    // 改 copyYear 不影響 baseYear；切回 baseYear 時摘要也要跟著切回，
+    // 不能停留在 copyYear 的總額。
     await selectBudgetYear(baseYear);
     await expect(rowWith(ITEM_A)).toContainText('$1,500');
     await expect(rowWith(ITEM_A)).toContainText('$18,000');
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual + 24_000,
+      monthly: state.summaryBase.monthly + 2_000,
+      spent: state.summaryBase.spent,
+      remaining: state.summaryBase.remaining + 24_000,
+    });
   });
 
   test('記錄跨年度花費、月份與關鍵字篩選、編輯花費', async () => {
@@ -317,6 +398,14 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await page.getByRole('button', { name: '新增記錄' }).click();
     await expect(rowWith(NOTE_B)).toContainText('$300');
     await expect(page.getByText('共 2 筆，合計 $750')).toBeVisible();
+    // 摘要仍停在所選的 baseYear：已花費 +750，剩餘同步少 750。
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual + 24_000,
+      monthly: state.summaryBase.monthly + 2_000,
+      spent: state.summaryBase.spent + 750,
+      remaining: state.summaryBase.remaining + 24_000 - 750,
+    });
   });
 
   test('報表：整年 / 單月 / 今年累計的期間預算', async () => {
@@ -343,6 +432,14 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await selectBudgetYear(baseYear);
     await rowWith(ITEM_B).getByRole('button', { name: '刪除' }).click();
     await expect(rowWith(ITEM_B)).toHaveCount(0);
+    // 刪 B 後摘要年預算少 6,000、月均少 500；已花費仍含 B 的 300。
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual + 18_000,
+      monthly: state.summaryBase.monthly + 1_500,
+      spent: state.summaryBase.spent + 750,
+      remaining: state.summaryBase.remaining + 18_000 - 750,
+    });
 
     await gotoTab('報表');
     await page.getByLabel('報表期間').selectOption('year');

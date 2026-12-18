@@ -60,9 +60,10 @@ export function copySourceYear(years, targetYear) {
   return earlier.length ? Math.max(...earlier) : null;
 }
 
-// 摘要卡片要看哪一年：今年有預算就看今年；還沒建立今年預算時看最近的
-// 已建立年度（避免跨年當下摘要變 0），完全沒有預算時用今年。
-export function summaryYearOf(years, now = new Date()) {
+// 預算年度選單預設選哪一年：今年有預算就選今年；還沒建立今年預算時選最近的
+// 已建立年度（避免跨年當下畫面變 0），完全沒有預算時用今年。
+// 使用者切換年度選單後，摘要卡片跟著所選年度，不再回到這個預設值。
+export function defaultSelectedYearOf(years, now = new Date()) {
   const current = now.getFullYear();
   if (!years.length || years.includes(current)) return current;
   const earlier = years.filter((y) => y < current);

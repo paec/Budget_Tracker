@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   annualBudget, budgetYearsOf, buildReport, copySourceYear, defaultNewBudgetYear,
-  itemsForYear, monthlyBudget, summaryYearOf, totalAnnualBudget,
+  defaultSelectedYearOf, itemsForYear, monthlyBudget, totalAnnualBudget, totalMonthlyBudget,
 } from '../src/lib/budget.js';
 
 const items = [
@@ -25,6 +25,7 @@ describe('預算攤提', () => {
   it('不計入合計的條目不算進總額', () => {
     assert.equal(monthlyBudget(items[2]), 0);
     assert.equal(totalAnnualBudget(items), 156000 + 11000 + 4450);
+    assert.ok(Math.abs(totalMonthlyBudget(items) - (13000 + 11000 / 12 + 8900 / 24)) < 1e-9);
   });
 });
 
@@ -86,10 +87,10 @@ describe('年度預算', () => {
     assert.equal(copySourceYear([], 2027), null);
   });
 
-  it('摘要年度：今年未建立時看最近已建立年度', () => {
-    assert.equal(summaryYearOf([2026, 2027], new Date(2027, 0, 1)), 2027);
-    assert.equal(summaryYearOf([2026], new Date(2027, 0, 1)), 2026);
-    assert.equal(summaryYearOf([2028], new Date(2027, 0, 1)), 2028);
-    assert.equal(summaryYearOf([], new Date(2027, 0, 1)), 2027);
+  it('預設選取年度：今年未建立時選最近已建立年度', () => {
+    assert.equal(defaultSelectedYearOf([2026, 2027], new Date(2027, 0, 1)), 2027);
+    assert.equal(defaultSelectedYearOf([2026], new Date(2027, 0, 1)), 2026);
+    assert.equal(defaultSelectedYearOf([2028], new Date(2027, 0, 1)), 2028);
+    assert.equal(defaultSelectedYearOf([], new Date(2027, 0, 1)), 2027);
   });
 });

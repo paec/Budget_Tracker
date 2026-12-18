@@ -10,7 +10,9 @@ export const TEST_API_URL =
   'https://script.google.com/macros/s/AKfycbwMTYFfX_eKA7Y8KsRBTUGPW-hGrlerrVyKS9gJ03A7U6kbRDjKuEIF4e897CvbriqN/exec';
 export const TEST_PASSPHRASE = '12345678';
 
-// e2e 專用年度：新增年度在 UI/API 都無法刪除，所以固定用這兩個遠未來年度，
-// 第一次執行時建立（2099 複製 2098），之後重複使用，不會每跑一次就多一個年度。
-export const E2E_BASE_YEAR = 2098;
-export const E2E_COPY_YEAR = 2099;
+// e2e 假年度範圍：每次執行挑一組還沒用過的連續兩年來建立，
+// 真正驗證「新增年度複製前一年度」。假年度無法刪除、會累積在測試副本，
+// 範圍用完（約 35 次執行）後需手動重置測試副本的假年度。
+// 上限 2100 是前端/後端允許的最大年度；下限 2030 是避開近期真實年度。
+export const E2E_YEAR_MIN = 2030;
+export const E2E_YEAR_MAX = 2100;

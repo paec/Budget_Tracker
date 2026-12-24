@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive } from 'vue';
+import { computed } from 'vue';
 import { buildReport, formatMoney, formatPercent } from '../lib/budget.js';
 
 const props = defineProps({
@@ -10,15 +10,16 @@ const props = defineProps({
   symbol: { type: String, default: '$' },
 });
 
+// period 由 App 持有（v-model:period），切 tab 回來保持使用者選的期間。
+const period = defineModel('period', { type: Object, required: true });
 const now = new Date();
-const period = reactive({ mode: 'year', year: now.getFullYear(), month: now.getMonth() + 1 });
 const years = computed(() => {
   const set = new Set([now.getFullYear(), ...props.years]);
   for (const e of props.expenses) set.add(Number(String(e.date).slice(0, 4)));
   return [...set].sort((a, b) => b - a);
 });
-const hasBudgetForYear = computed(() => props.years.includes(period.year));
-const report = computed(() => buildReport(props.items, props.expenses, props.categories, period));
+const hasBudgetForYear = computed(() => props.years.includes(period.value.year));
+const report = computed(() => buildReport(props.items, props.expenses, props.categories, period.value));
 const barWidth = (usage) => `${Math.min(100, Math.max(0, (isFinite(usage) ? usage : 1) * 100))}%`;
 </script>
 

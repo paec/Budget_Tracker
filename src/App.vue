@@ -6,7 +6,7 @@
 //   已連接 → SummaryCards 摘要卡片（跟著預算年度選單的 selectedYear 切換）
 //            分頁：BudgetTable 預算（依年度切換，新增年度複製前一年度）/
 //                  ExpensePanel 花費 / ReportPanel 報表 / SettingsPanel 設定
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import BudgetTable from './components/BudgetTable.vue';
 import ExpensePanel from './components/ExpensePanel.vue';
 import LoadingMask from './components/LoadingMask.vue';
@@ -33,6 +33,13 @@ const isLoading = computed(() => pendingCount.value > 0);
 const error = ref('');
 const notice = ref('');
 const tab = ref('budget');
+// 報表期間（模式/年/月）放在 App 而不是 ReportPanel：切 tab 會銷毀
+// ReportPanel，狀態放元件裡的話切回來會重置回當年。
+const reportPeriod = reactive({
+  mode: 'year',
+  year: new Date().getFullYear(),
+  month: new Date().getMonth() + 1,
+});
 
 const categories = ref([]);
 const budgetItems = ref([]);
@@ -267,6 +274,7 @@ function logout() {
       />
       <ReportPanel
         v-else-if="tab === 'report'"
+        v-model:period="reportPeriod"
         :items="budgetItems" :expenses="expenses" :categories="categories"
         :years="budgetYears" :symbol="symbol"
       />

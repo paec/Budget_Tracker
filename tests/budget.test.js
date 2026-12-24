@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   annualBudget, budgetYearsOf, buildReport, copySourceYear, defaultNewBudgetYear,
-  defaultSelectedYearOf, itemsForYear, monthlyBudget, totalAnnualBudget, totalMonthlyBudget,
+  defaultSelectedYearOf, filterExpenses, itemsForYear, monthlyBudget, totalAnnualBudget, totalMonthlyBudget,
 } from '../src/lib/budget.js';
 
 const items = [
@@ -43,6 +43,23 @@ describe('報表', () => {
     assert.equal(report.totalActual, 13000 + 11500 + 500);
     const housing = report.rows.find((r) => r.category === '居住');
     assert.equal(housing.orphanActual, 500);
+  });
+  it('不啟用條目報表顯示金額，但預算與花費都不列入合計', () => {
+    const withInactive = [
+      ...items,
+      { id: 'f', category: '居住', name: '水電費', periodMonths: 1, amount: 1200, includeInTotal: true, active: false, sortOrder: 5 },
+    ];
+    const report = buildReport(
+      withInactive,
+      [...expenses, { id: 'e6', date: '2026-03-05', budgetItemId: 'f', category: '居住', name: '水電費', amount: 1000 }],
+      ['居住', '交通', '通訊'],
+      { mode: 'year', year: 2026 },
+    );
+    const row = report.rows.find((r) => r.category === '居住').items.find((r) => r.item.id === 'f');
+    assert.equal(row.budget, 14400); // 顯示期間預算，不是 0
+    assert.equal(row.actual, 1000); // 顯示實際花費
+    assert.equal(report.totalBudget, 156000 + 11000 + 4450); // 不含水電費
+    assert.equal(report.totalActual, 13000 + 11500 + 500); // 不含水電費花費
   });
   it('單月報表預算為月均', () => {
     const report = buildReport(items, expenses, ['居住'], { mode: 'month', year: 2026, month: 3 });
@@ -92,5 +109,20 @@ describe('年度預算', () => {
     assert.equal(defaultSelectedYearOf([2026], new Date(2027, 0, 1)), 2026);
     assert.equal(defaultSelectedYearOf([2028], new Date(2027, 0, 1)), 2028);
     assert.equal(defaultSelectedYearOf([], new Date(2027, 0, 1)), 2027);
+  });
+});
+
+describe('花費篩選（年/月兩層）', () => {
+  const list = [
+    { id: '1', date: '2026-06-15', category: '居住', name: '房租', note: '', amount: 100 },
+    { id: '2', date: '2026-07-01', category: '居住', name: '房租', note: '', amount: 100 },
+    { id: '3', date: '2025-06-15', category: '交通', name: '油錢', note: '加油', amount: 50 },
+  ];
+  it('只選年份看整年、再選月份縮小、全部年份加月份跨年比對', () => {
+    assert.deepEqual(filterExpenses(list, { year: 2026 }).map((e) => e.id), ['1', '2']);
+    assert.deepEqual(filterExpenses(list, { year: 2026, month: 6 }).map((e) => e.id), ['1']);
+    assert.deepEqual(filterExpenses(list, { month: 6 }).map((e) => e.id), ['1', '3']);
+    assert.deepEqual(filterExpenses(list, {}).map((e) => e.id), ['1', '2', '3']);
+    assert.deepEqual(filterExpenses(list, { year: '', month: '', keyword: '加油' }).map((e) => e.id), ['3']);
   });
 });

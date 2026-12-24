@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive } from 'vue';
+import { computed } from 'vue';
 import { buildReport, formatMoney, formatPercent } from '../lib/budget.js';
 
 const props = defineProps({
@@ -10,15 +10,16 @@ const props = defineProps({
   symbol: { type: String, default: '$' },
 });
 
+// period 由 App 持有（v-model:period），切 tab 回來保持使用者選的期間。
+const period = defineModel('period', { type: Object, required: true });
 const now = new Date();
-const period = reactive({ mode: 'year', year: now.getFullYear(), month: now.getMonth() + 1 });
 const years = computed(() => {
   const set = new Set([now.getFullYear(), ...props.years]);
   for (const e of props.expenses) set.add(Number(String(e.date).slice(0, 4)));
   return [...set].sort((a, b) => b - a);
 });
-const hasBudgetForYear = computed(() => props.years.includes(period.year));
-const report = computed(() => buildReport(props.items, props.expenses, props.categories, period));
+const hasBudgetForYear = computed(() => props.years.includes(period.value.year));
+const report = computed(() => buildReport(props.items, props.expenses, props.categories, period.value));
 const barWidth = (usage) => `${Math.min(100, Math.max(0, (isFinite(usage) ? usage : 1) * 100))}%`;
 </script>
 
@@ -63,7 +64,7 @@ const barWidth = (usage) => `${Math.min(100, Math.max(0, (isFinite(usage) ? usag
         <thead><tr><th>項目</th><th class="num">期間預算</th><th class="num">實際花費</th><th class="num">剩餘</th><th class="num">使用率</th></tr></thead>
         <tbody>
           <tr v-for="r in row.items" :key="r.item.id" :class="{ dim: !r.item.active || !r.item.includeInTotal }">
-            <td>{{ r.item.name }}<span v-if="!r.item.includeInTotal" class="tag">不計</span></td>
+            <td>{{ r.item.name }}<span v-if="!r.item.includeInTotal" class="tag">不計</span><span v-if="!r.item.active" class="tag">停用</span></td>
             <td class="num">{{ formatMoney(r.budget, symbol) }}</td>
             <td class="num">{{ formatMoney(r.actual, symbol) }}</td>
             <td class="num" :class="{ over: r.remaining < 0 }">{{ formatMoney(r.remaining, symbol) }}</td>

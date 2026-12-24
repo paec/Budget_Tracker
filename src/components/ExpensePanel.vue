@@ -1,6 +1,6 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
-import { formatMoney, itemYear } from '../lib/budget.js';
+import { filterExpenses, formatMoney, itemYear } from '../lib/budget.js';
 
 const props = defineProps({
   expenses: { type: Array, required: true },
@@ -13,7 +13,14 @@ const emit = defineEmits(['save', 'remove']);
 const now = new Date();
 const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 const form = reactive({ id: '', date: today, budgetItemId: '', amount: null, note: '' });
-const filterMonth = ref(today.slice(0, 7));
+// 篩選兩層：年份（預設今年）→ 月份（預設全部月份），空字串表示全部。
+const filterYear = ref(now.getFullYear());
+const filterMonth = ref('');
+const filterYears = computed(() => {
+  const set = new Set([now.getFullYear()]);
+  for (const e of props.expenses) set.add(Number(String(e.date).slice(0, 4)));
+  return [...set].sort((a, b) => b - a);
+});
 const keyword = ref('');
 
 // 花費對應「花費日期那一年度」的預算條目，跨年度不會記到別年的預算上。
@@ -36,10 +43,9 @@ watch(formYear, () => {
 });
 
 const visible = computed(() =>
-  props.expenses
-    .filter((e) => !filterMonth.value || String(e.date).startsWith(filterMonth.value))
-    .filter((e) => !keyword.value || `${e.category} ${e.name} ${e.note}`.includes(keyword.value))
-    .sort((a, b) => String(b.date).localeCompare(String(a.date))),
+  filterExpenses(props.expenses, {
+    year: filterYear.value, month: filterMonth.value, keyword: keyword.value,
+  }).sort((a, b) => String(b.date).localeCompare(String(a.date))),
 );
 const visibleTotal = computed(() => visible.value.reduce((s, e) => s + Number(e.amount || 0), 0));
 
@@ -89,7 +95,14 @@ function confirmRemove(expense) {
     <div class="row spread">
       <h3>花費明細</h3>
       <div class="row">
-        <input v-model="filterMonth" type="month" aria-label="篩選月份" />
+        <select v-model.number="filterYear" aria-label="篩選年份">
+          <option value="">全部年份</option>
+          <option v-for="y in filterYears" :key="y" :value="y">{{ y }} 年</option>
+        </select>
+        <select v-model.number="filterMonth" aria-label="篩選月份">
+          <option value="">全部月份</option>
+          <option v-for="m in 12" :key="m" :value="m">{{ m }} 月</option>
+        </select>
         <input v-model="keyword" type="search" placeholder="搜尋關鍵字" />
       </div>
     </div>

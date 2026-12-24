@@ -75,10 +75,17 @@ export function periodLabel(months) {
   return found ? found.label : `每 ${months} 個月`;
 }
 
-export function monthlyBudget(item) {
-  if (!item.active || !item.includeInTotal) return 0;
+// 條目本身的月均金額（不看啟用/計入旗標），供顯示用：
+// 不啟用條目在報表仍要看得到金額，只是不列入合計。
+export function monthlyAmount(item) {
   const months = Number(item.periodMonths) || 1;
   return Number(item.amount || 0) / months;
+}
+
+// 列入合計的月均：不啟用或不計入合計的條目為 0。
+export function monthlyBudget(item) {
+  if (!item.active || !item.includeInTotal) return 0;
+  return monthlyAmount(item);
 }
 
 export function annualBudget(item) {
@@ -94,9 +101,10 @@ export function totalMonthlyBudget(items) {
 }
 
 // 報表期間：{ mode: 'year'|'month'|'ytd', year, month(1-12) }
-// 回傳該期間的預算（依月均攤提）與花費篩選函式。
-export function periodBudget(item, period, now = new Date()) {
-  const monthly = monthlyBudget(item);
+// periodAmount 是條目在該期間的攤提金額（顯示用，不看旗標）；
+// periodBudget 是列入合計的部分（不啟用/不計入為 0）。
+export function periodAmount(item, period, now = new Date()) {
+  const monthly = monthlyAmount(item);
   if (period.mode === 'month') return monthly;
   if (period.mode === 'ytd') {
     const elapsed =
@@ -108,6 +116,11 @@ export function periodBudget(item, period, now = new Date()) {
     return monthly * elapsed;
   }
   return monthly * 12; // year
+}
+
+export function periodBudget(item, period, now = new Date()) {
+  if (!item.active || !item.includeInTotal) return 0;
+  return periodAmount(item, period, now);
 }
 
 export function expenseInPeriod(expense, period) {
@@ -152,7 +165,9 @@ export function buildReport(allItems, expenses, categories, period, now = new Da
       .filter((i) => i.category === category)
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
       .map((item) => {
-        const budget = periodBudget(item, period, now);
+        // 顯示：不啟用條目照常顯示期間預算與實際花費；
+        // 不計入合計的條目維持 0（金額已含在其他項目，顯示會重複計算）。
+        const budget = item.includeInTotal ? periodAmount(item, period, now) : 0;
         const actual = actualByItem.get(item.id) || 0;
         return {
           item,
@@ -160,11 +175,14 @@ export function buildReport(allItems, expenses, categories, period, now = new Da
           actual,
           remaining: budget - actual,
           usage: budget > 0 ? actual / budget : actual > 0 ? Infinity : 0,
+          // 合計：只有啟用且計入合計的條目才列入大類/總計。
+          countedBudget: periodBudget(item, period, now),
+          countedActual: item.active && item.includeInTotal ? actual : 0,
         };
       });
-    const budget = categoryItems.reduce((s, r) => s + r.budget, 0);
+    const budget = categoryItems.reduce((s, r) => s + r.countedBudget, 0);
     const actual =
-      categoryItems.reduce((s, r) => s + r.actual, 0) + (orphanActual.get(category) || 0);
+      categoryItems.reduce((s, r) => s + r.countedActual, 0) + (orphanActual.get(category) || 0);
     return {
       category,
       budget,
@@ -195,4 +213,16 @@ export function formatMoney(value, symbol = '$') {
 export function formatPercent(usage) {
   if (!isFinite(usage)) return '—';
   return `${(usage * 100).toFixed(1)}%`;
+}
+
+// 花費明細篩選：第一層年份、第二層月份，year/month 為空（''/null）表示全部；
+// keyword 比對大類、項目名稱與備註。排序由呼叫端決定。
+export function filterExpenses(expenses, { year = '', month = '', keyword = '' } = {}) {
+  return expenses.filter((e) => {
+    const [y, m] = String(e.date).split('-').map(Number);
+    if (year !== '' && year !== null && y !== Number(year)) return false;
+    if (month !== '' && month !== null && m !== Number(month)) return false;
+    if (keyword && !`${e.category} ${e.name} ${e.note}`.includes(keyword)) return false;
+    return true;
+  });
 }

@@ -44,6 +44,23 @@ describe('報表', () => {
     const housing = report.rows.find((r) => r.category === '居住');
     assert.equal(housing.orphanActual, 500);
   });
+  it('不啟用條目報表顯示金額，但預算與花費都不列入合計', () => {
+    const withInactive = [
+      ...items,
+      { id: 'f', category: '居住', name: '水電費', periodMonths: 1, amount: 1200, includeInTotal: true, active: false, sortOrder: 5 },
+    ];
+    const report = buildReport(
+      withInactive,
+      [...expenses, { id: 'e6', date: '2026-03-05', budgetItemId: 'f', category: '居住', name: '水電費', amount: 1000 }],
+      ['居住', '交通', '通訊'],
+      { mode: 'year', year: 2026 },
+    );
+    const row = report.rows.find((r) => r.category === '居住').items.find((r) => r.item.id === 'f');
+    assert.equal(row.budget, 14400); // 顯示期間預算，不是 0
+    assert.equal(row.actual, 1000); // 顯示實際花費
+    assert.equal(report.totalBudget, 156000 + 11000 + 4450); // 不含水電費
+    assert.equal(report.totalActual, 13000 + 11500 + 500); // 不含水電費花費
+  });
   it('單月報表預算為月均', () => {
     const report = buildReport(items, expenses, ['居住'], { mode: 'month', year: 2026, month: 3 });
     assert.equal(report.totalActual, 13000);

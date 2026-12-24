@@ -1,5 +1,6 @@
 <script setup>
 // 畫面分區（看 template 就能掌握整頁結構）：
+//   LoadingMask 全畫面遮罩（後端請求進行中時顯示，擋住重複操作）
 //   頁首（標題 + 分頁導覽）
 //   未連接 → SetupGate 連接表單
 //   已連接 → SummaryCards 摘要卡片（跟著預算年度選單的 selectedYear 切換）
@@ -8,6 +9,7 @@
 import { computed, onMounted, ref } from 'vue';
 import BudgetTable from './components/BudgetTable.vue';
 import ExpensePanel from './components/ExpensePanel.vue';
+import LoadingMask from './components/LoadingMask.vue';
 import ReportPanel from './components/ReportPanel.vue';
 import SettingsPanel from './components/SettingsPanel.vue';
 import SetupGate from './components/SetupGate.vue';
@@ -22,6 +24,12 @@ const connected = ref(false);
 const demoMode = ref(false);
 const connecting = ref(false);
 const saving = ref(false);
+// 後端請求計數：> 0 就顯示 loading mask。用計數而不是布林，
+// 是因為初次載入會巢狀呼叫（讀 config 後自動連接），
+// 或多個請求重疊時，mask 要等全部結束才消失。
+const pendingCount = ref(0);
+const loadingMessage = ref('處理中…');
+const isLoading = computed(() => pendingCount.value > 0);
 const error = ref('');
 const notice = ref('');
 const tab = ref('budget');
@@ -40,26 +48,40 @@ const copyableYears = computed(() => budgetYearsOf(budgetItems.value));
 const effectiveApiUrl = computed(() => connection.value.apiUrl || config.value.apiUrl || '');
 
 onMounted(async () => {
-  config.value = await loadRuntimeConfig();
-  document.title = config.value.title || '預算追蹤';
-  const params = new URLSearchParams(window.location.search);
-  if (params.has('demo')) {
-    startDemo();
-    if (['budget', 'expenses', 'report', 'settings'].includes(params.get('tab'))) {
-      tab.value = params.get('tab');
+  await withLoading('載入中…', async () => {
+    config.value = await loadRuntimeConfig();
+    document.title = config.value.title || '預算追蹤';
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('demo')) {
+      startDemo();
+      if (['budget', 'expenses', 'report', 'settings'].includes(params.get('tab'))) {
+        tab.value = params.get('tab');
+      }
+      return;
     }
-    return;
-  }
-  if (effectiveApiUrl.value && connection.value.passphrase) {
-    await connect({ apiUrl: effectiveApiUrl.value, passphrase: connection.value.passphrase });
-  }
+    if (effectiveApiUrl.value && connection.value.passphrase) {
+      await connect({ apiUrl: effectiveApiUrl.value, passphrase: connection.value.passphrase });
+    }
+  });
 });
 
-async function connect({ apiUrl, passphrase }) {
+// 所有跟後端溝通的操作都經過這裡（connect / mutate），
+// 保證每種操作等待期間都有 loading mask，結束（含失敗）一定消失。
+async function withLoading(message, task) {
+  pendingCount.value += 1;
+  loadingMessage.value = message;
+  try {
+    return await task();
+  } finally {
+    pendingCount.value -= 1;
+  }
+}
+
+async function connect({ apiUrl, passphrase }, message = '連接後端中…') {
   connecting.value = true;
   error.value = '';
   try {
-    const result = await callApi(apiUrl, passphrase, 'bootstrap');
+    const result = await withLoading(message, () => callApi(apiUrl, passphrase, 'bootstrap'));
     applyData(result);
     connection.value = { apiUrl, passphrase };
     saveConnection({ apiUrl, passphrase });
@@ -101,7 +123,17 @@ function applyData(result) {
   preferredYear = null;
 }
 
-// 所有寫入都走這裡：示範模式只改記憶體，正式模式呼叫後端後以回傳資料為準。
+const MUTATE_MESSAGES = {
+  saveBudgetItem: '儲存預算條目中…',
+  deleteBudgetItem: '刪除預算條目中…',
+  saveExpense: '儲存花費記錄中…',
+  deleteExpense: '刪除花費記錄中…',
+  saveCategories: '儲存大類設定中…',
+  createBudgetYear: '建立年度預算中…',
+};
+
+// 所有寫入都走這裡：示範模式只改記憶體（不連後端，不顯示 mask），
+// 正式模式呼叫後端後以回傳資料為準，等待期間顯示 loading mask。
 async function mutate(action, payload, localApply) {
   error.value = '';
   notice.value = '';
@@ -111,7 +143,10 @@ async function mutate(action, payload, localApply) {
   }
   saving.value = true;
   try {
-    const result = await callApi(effectiveApiUrl.value, connection.value.passphrase, action, payload);
+    const result = await withLoading(
+      MUTATE_MESSAGES[action] || '處理中…',
+      () => callApi(effectiveApiUrl.value, connection.value.passphrase, action, payload),
+    );
     applyData(result);
     notice.value = '已儲存到試算表。';
   } catch (err) {
@@ -173,8 +208,8 @@ async function createBudgetYear(year) {
 
 async function reload() {
   if (demoMode.value) return startDemo();
-  await connect({ apiUrl: effectiveApiUrl.value, passphrase: connection.value.passphrase });
-  notice.value = '已重新載入。';
+  await connect({ apiUrl: effectiveApiUrl.value, passphrase: connection.value.passphrase }, '重新載入中…');
+  if (!error.value) notice.value = '已重新載入。';
 }
 
 function logout() {
@@ -186,13 +221,15 @@ function logout() {
 </script>
 
 <template>
+  <LoadingMask v-if="isLoading" :message="loadingMessage" />
+
   <header class="page-header">
     <h1>{{ config.title }}</h1>
     <span v-if="demoMode" class="tag">示範模式（假資料）</span>
     <button v-if="connected" @click="reload">重新載入</button>
   </header>
 
-  <main>
+  <main :aria-busy="isLoading">
     <SetupGate
       v-if="!connected"
       :initial-api-url="effectiveApiUrl"
@@ -237,7 +274,7 @@ function logout() {
         v-else
         :categories="categories" :api-url="effectiveApiUrl" :demo-mode="demoMode" :saving="saving"
         @save-categories="saveCategories"
-        @save-connection="({ apiUrl, passphrase }) => connect({ apiUrl, passphrase: passphrase || connection.passphrase })"
+        @save-connection="({ apiUrl, passphrase }) => connect({ apiUrl, passphrase: passphrase || connection.passphrase }, '儲存並重新連接中…')"
         @logout="logout"
         @exit-demo="connected = false; demoMode = false"
       />

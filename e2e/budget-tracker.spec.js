@@ -381,7 +381,8 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await page.getByLabel('備註').fill(NOTE_A);
     await page.getByRole('button', { name: '新增記錄' }).click();
 
-    await page.getByLabel('篩選月份').fill(`${baseYear}-06`);
+    await page.getByLabel('篩選年份').selectOption(String(baseYear));
+    await page.getByLabel('篩選月份').selectOption('6');
     await page.getByPlaceholder('搜尋關鍵字').fill(runId);
     await expect(rowWith(NOTE_A)).toContainText('$400');
 
@@ -453,7 +454,8 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
 
   test('刪除花費、移除大類、登出後重新連接', async () => {
     await gotoTab('花費記錄');
-    await page.getByLabel('篩選月份').fill(`${baseYear}-06`);
+    await page.getByLabel('篩選年份').selectOption(String(baseYear));
+    await page.getByLabel('篩選月份').selectOption('6');
     await page.getByPlaceholder('搜尋關鍵字').fill(runId);
     await rowWith(NOTE_B).getByRole('button', { name: '刪除' }).click();
     await expect(rowWith(NOTE_B)).toHaveCount(0);

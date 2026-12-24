@@ -214,3 +214,15 @@ export function formatPercent(usage) {
   if (!isFinite(usage)) return '—';
   return `${(usage * 100).toFixed(1)}%`;
 }
+
+// 花費明細篩選：第一層年份、第二層月份，year/month 為空（''/null）表示全部；
+// keyword 比對大類、項目名稱與備註。排序由呼叫端決定。
+export function filterExpenses(expenses, { year = '', month = '', keyword = '' } = {}) {
+  return expenses.filter((e) => {
+    const [y, m] = String(e.date).split('-').map(Number);
+    if (year !== '' && year !== null && y !== Number(year)) return false;
+    if (month !== '' && month !== null && m !== Number(month)) return false;
+    if (keyword && !`${e.category} ${e.name} ${e.note}`.includes(keyword)) return false;
+    return true;
+  });
+}

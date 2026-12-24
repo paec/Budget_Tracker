@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   annualBudget, budgetYearsOf, buildReport, copySourceYear, defaultNewBudgetYear,
-  defaultSelectedYearOf, itemsForYear, monthlyBudget, totalAnnualBudget, totalMonthlyBudget,
+  defaultSelectedYearOf, filterExpenses, itemsForYear, monthlyBudget, totalAnnualBudget, totalMonthlyBudget,
 } from '../src/lib/budget.js';
 
 const items = [
@@ -109,5 +109,20 @@ describe('年度預算', () => {
     assert.equal(defaultSelectedYearOf([2026], new Date(2027, 0, 1)), 2026);
     assert.equal(defaultSelectedYearOf([2028], new Date(2027, 0, 1)), 2028);
     assert.equal(defaultSelectedYearOf([], new Date(2027, 0, 1)), 2027);
+  });
+});
+
+describe('花費篩選（年/月兩層）', () => {
+  const list = [
+    { id: '1', date: '2026-06-15', category: '居住', name: '房租', note: '', amount: 100 },
+    { id: '2', date: '2026-07-01', category: '居住', name: '房租', note: '', amount: 100 },
+    { id: '3', date: '2025-06-15', category: '交通', name: '油錢', note: '加油', amount: 50 },
+  ];
+  it('只選年份看整年、再選月份縮小、全部年份加月份跨年比對', () => {
+    assert.deepEqual(filterExpenses(list, { year: 2026 }).map((e) => e.id), ['1', '2']);
+    assert.deepEqual(filterExpenses(list, { year: 2026, month: 6 }).map((e) => e.id), ['1']);
+    assert.deepEqual(filterExpenses(list, { month: 6 }).map((e) => e.id), ['1', '3']);
+    assert.deepEqual(filterExpenses(list, {}).map((e) => e.id), ['1', '2', '3']);
+    assert.deepEqual(filterExpenses(list, { year: '', month: '', keyword: '加油' }).map((e) => e.id), ['3']);
   });
 });

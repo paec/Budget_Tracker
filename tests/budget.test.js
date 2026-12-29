@@ -6,10 +6,10 @@ import {
 } from '../src/lib/budget.js';
 
 const items = [
-  { id: 'a', category: '居住', name: '房租', periodMonths: 1, amount: 13000, includeInTotal: true, active: true, sortOrder: 1 },
-  { id: 'b', category: '交通', name: '牌照稅', periodMonths: 12, amount: 11000, includeInTotal: true, active: true, sortOrder: 2 },
-  { id: 'c', category: '交通', name: '油錢', periodMonths: 1, amount: 3000, includeInTotal: false, active: true, sortOrder: 3 },
-  { id: 'd', category: '通訊', name: '網路', periodMonths: 24, amount: 8900, includeInTotal: true, active: true, sortOrder: 4 },
+  { id: 'a', category: '居住', name: '房租', periodMonths: 1, amount: 13000, includeInTotal: true, sortOrder: 1 },
+  { id: 'b', category: '交通', name: '牌照稅', periodMonths: 12, amount: 11000, includeInTotal: true, sortOrder: 2 },
+  { id: 'c', category: '交通', name: '油錢', periodMonths: 1, amount: 3000, includeInTotal: false, sortOrder: 3 },
+  { id: 'd', category: '通訊', name: '網路', periodMonths: 24, amount: 8900, includeInTotal: true, sortOrder: 4 },
 ];
 
 describe('預算攤提', () => {
@@ -66,8 +66,8 @@ describe('報表', () => {
 describe('年度預算', () => {
   // 同一項目在兩個年度金額不同（2027 房租調漲），各年度是獨立快照。
   const yearlyItems = [
-    { id: 'rent-2026', year: 2026, category: '居住', name: '房租', periodMonths: 1, amount: 13000, includeInTotal: true, active: true, sortOrder: 1 },
-    { id: 'rent-2027', year: 2027, category: '居住', name: '房租', periodMonths: 1, amount: 15000, includeInTotal: true, active: true, sortOrder: 1 },
+    { id: 'rent-2026', year: 2026, category: '居住', name: '房租', periodMonths: 1, amount: 13000, includeInTotal: true, sortOrder: 1 },
+    { id: 'rent-2027', year: 2027, category: '居住', name: '房租', periodMonths: 1, amount: 15000, includeInTotal: true, sortOrder: 1 },
   ];
   const yearlyExpenses = [
     { id: 'y1', date: '2026-06-01', budgetItemId: 'rent-2026', category: '居住', name: '房租', amount: 13000 },

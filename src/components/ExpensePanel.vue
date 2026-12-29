@@ -26,7 +26,7 @@ const keyword = ref('');
 // 花費對應「花費日期那一年度」的預算條目，跨年度不會記到別年的預算上。
 const formYear = computed(() => Number(String(form.date).slice(0, 4)));
 const yearItems = computed(() =>
-  props.items.filter((i) => i.active && itemYear(i) === formYear.value),
+  props.items.filter((i) => itemYear(i) === formYear.value),
 );
 const selectableItems = computed(() => {
   const selected = props.items.find((i) => i.id === form.budgetItemId);

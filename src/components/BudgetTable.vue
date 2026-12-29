@@ -59,7 +59,7 @@ const editing = ref(null); // null | 表單物件（id 空字串代表新增）
 function startAdd() {
   editing.value = reactive({
     id: '', year: props.year, category: props.categories[0] || '', name: '', periodMonths: 1,
-    amount: 0, note: '', includeInTotal: true, active: true,
+    amount: 0, note: '', includeInTotal: true,
     sortOrder: props.items.length + 1,
   });
 }
@@ -133,7 +133,6 @@ watch(() => props.year, () => {
       <label>金額 <input v-model.number="editing.amount" type="number" min="0" step="1" required /></label>
       <label>備註 <input v-model="editing.note" placeholder="選填" /></label>
       <label class="check"><input v-model="editing.includeInTotal" type="checkbox" /> 計入合計</label>
-      <label class="check"><input v-model="editing.active" type="checkbox" /> 啟用</label>
       <div class="row">
         <button class="primary" type="submit" :disabled="saving">儲存</button>
         <button type="button" @click="editing = null">取消</button>
@@ -147,8 +146,8 @@ watch(() => props.year, () => {
           <tr><th>項目</th><th>頻率</th><th class="num">金額</th><th class="num">月均</th><th class="num">年金額</th><th>備註</th><th></th></tr>
         </thead>
         <tbody>
-          <tr v-for="item in group.items" :key="item.id" :class="{ dim: !item.active || !item.includeInTotal }">
-            <td>{{ item.name }}<span v-if="!item.includeInTotal" class="tag">不計</span><span v-if="!item.active" class="tag">停用</span></td>
+          <tr v-for="item in group.items" :key="item.id" :class="{ dim: !item.includeInTotal }">
+            <td>{{ item.name }}<span v-if="!item.includeInTotal" class="tag">不計</span></td>
             <td>{{ periodLabel(item.periodMonths) }}</td>
             <td class="num">{{ formatMoney(item.amount, symbol) }}</td>
             <td class="num">{{ formatMoney(monthlyBudget(item) || item.amount / item.periodMonths, symbol) }}</td>

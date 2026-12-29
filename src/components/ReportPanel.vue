@@ -63,7 +63,7 @@ const barWidth = (usage) => `${Math.min(100, Math.max(0, (isFinite(usage) ? usag
       <table>
         <thead><tr><th>項目</th><th class="num">期間預算</th><th class="num">實際花費</th><th class="num">剩餘</th><th class="num">使用率</th></tr></thead>
         <tbody>
-          <tr v-for="r in row.items" :key="r.item.id" :class="{ dim: !r.item.active || !r.item.includeInTotal }">
+          <tr v-for="r in row.items" :key="r.item.id" :class="{ dim: !r.item.includeInTotal }">
             <td>{{ r.item.name }}<span v-if="!r.item.includeInTotal" class="tag">不計</span></td>
             <td class="num">{{ formatMoney(r.budget, symbol) }}</td>
             <td class="num">{{ formatMoney(r.actual, symbol) }}</td>

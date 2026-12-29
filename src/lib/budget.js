@@ -2,7 +2,7 @@
 //
 // 資料模型：
 //   BudgetItem { id, year, category, name, periodMonths, amount, note,
-//                includeInTotal, active, sortOrder }
+//                includeInTotal, sortOrder }
 //     year：這筆預算屬於哪一年度。每個年度是一份獨立快照：
 //     新增年度時複製前一年度的條目（新 id），之後各年度獨立編輯，
 //     改新年度不會改變舊年度報表的基準。
@@ -75,16 +75,16 @@ export function periodLabel(months) {
   return found ? found.label : `每 ${months} 個月`;
 }
 
-// 條目本身的月均金額（不看啟用/計入旗標），供顯示用：
+// 條目本身的月均金額（不看計入旗標），供顯示用：
 // 不計入合計的條目在報表仍要看得到金額，只是不列入合計。
 export function monthlyAmount(item) {
   const months = Number(item.periodMonths) || 1;
   return Number(item.amount || 0) / months;
 }
 
-// 列入合計的月均：不啟用或不計入合計的條目為 0。
+// 列入合計的月均：不計入合計的條目為 0。
 export function monthlyBudget(item) {
-  if (!item.active || !item.includeInTotal) return 0;
+  if (!item.includeInTotal) return 0;
   return monthlyAmount(item);
 }
 
@@ -102,7 +102,7 @@ export function totalMonthlyBudget(items) {
 
 // 報表期間：{ mode: 'year'|'month'|'ytd', year, month(1-12) }
 // periodAmount 是條目在該期間的攤提金額（顯示用，不看旗標）；
-// periodBudget 是列入合計的部分（不啟用/不計入為 0）。
+// periodBudget 是列入合計的部分（不計入為 0）。
 export function periodAmount(item, period, now = new Date()) {
   const monthly = monthlyAmount(item);
   if (period.mode === 'month') return monthly;
@@ -119,7 +119,7 @@ export function periodAmount(item, period, now = new Date()) {
 }
 
 export function periodBudget(item, period, now = new Date()) {
-  if (!item.active || !item.includeInTotal) return 0;
+  if (!item.includeInTotal) return 0;
   return periodAmount(item, period, now);
 }
 
@@ -165,9 +165,8 @@ export function buildReport(allItems, expenses, categories, period, now = new Da
       .filter((i) => i.category === category)
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
       .map((item) => {
-        // 顯示：不計入合計的條目照常顯示期間預算與實際花費；
-        // 停用條目維持原行為，期間預算顯示 0。
-        const budget = item.active ? periodAmount(item, period, now) : 0;
+        // 顯示：不計入合計的條目照常顯示期間預算與實際花費。
+        const budget = periodAmount(item, period, now);
         const actual = actualByItem.get(item.id) || 0;
         return {
           item,
@@ -175,8 +174,7 @@ export function buildReport(allItems, expenses, categories, period, now = new Da
           actual,
           remaining: budget - actual,
           usage: budget > 0 ? actual / budget : actual > 0 ? Infinity : 0,
-          // 合計：預算只有啟用且計入合計的條目才列入大類/總計；
-          // 花費只有計入合計的條目才列入（停用條目的花費維持原行為列入）。
+          // 合計：只有計入合計的條目才列入大類/總計。
           countedBudget: periodBudget(item, period, now),
           countedActual: item.includeInTotal ? actual : 0,
         };

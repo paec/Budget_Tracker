@@ -6,12 +6,12 @@ export function demoData() {
   const year = new Date().getFullYear();
   const month = String(new Date().getMonth() + 1).padStart(2, '0');
   const itemsFor = (y, rent) => [
-    { id: `demo-${y}-1`, year: y, category: '居住', name: '房租', periodMonths: 1, amount: rent, note: '', includeInTotal: true, active: true, sortOrder: 1 },
-    { id: `demo-${y}-2`, year: y, category: '居住', name: '水電費', periodMonths: 1, amount: 1200, note: '', includeInTotal: true, active: true, sortOrder: 2 },
-    { id: `demo-${y}-3`, year: y, category: '生活費', name: '伙食與日用品', periodMonths: 1, amount: 16000, note: '', includeInTotal: true, active: true, sortOrder: 3 },
-    { id: `demo-${y}-4`, year: y, category: '交通', name: '汽車保險', periodMonths: 12, amount: 12000, note: '', includeInTotal: true, active: true, sortOrder: 4 },
-    { id: `demo-${y}-5`, year: y, category: '交通', name: '油錢', periodMonths: 1, amount: 3000, note: '已含在生活費', includeInTotal: false, active: true, sortOrder: 5 },
-    { id: `demo-${y}-6`, year: y, category: '娛樂', name: '旅遊預算', periodMonths: 12, amount: 60000, note: '年度上限', includeInTotal: true, active: true, sortOrder: 6 },
+    { id: `demo-${y}-1`, year: y, category: '居住', name: '房租', periodMonths: 1, amount: rent, note: '', includeInTotal: true, sortOrder: 1 },
+    { id: `demo-${y}-2`, year: y, category: '居住', name: '水電費', periodMonths: 1, amount: 1200, note: '', includeInTotal: true, sortOrder: 2 },
+    { id: `demo-${y}-3`, year: y, category: '生活費', name: '伙食與日用品', periodMonths: 1, amount: 16000, note: '', includeInTotal: true, sortOrder: 3 },
+    { id: `demo-${y}-4`, year: y, category: '交通', name: '汽車保險', periodMonths: 12, amount: 12000, note: '', includeInTotal: true, sortOrder: 4 },
+    { id: `demo-${y}-5`, year: y, category: '交通', name: '油錢', periodMonths: 1, amount: 3000, note: '已含在生活費', includeInTotal: false, sortOrder: 5 },
+    { id: `demo-${y}-6`, year: y, category: '娛樂', name: '旅遊預算', periodMonths: 12, amount: 60000, note: '年度上限', includeInTotal: true, sortOrder: 6 },
   ];
   return {
     categories: ['居住', '生活費', '交通', '娛樂'],

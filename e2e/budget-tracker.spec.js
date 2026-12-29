@@ -414,9 +414,11 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     const group = page.locator('.group').filter({ hasText: CATEGORY });
     await page.getByLabel('報表期間').selectOption('year');
     await page.getByLabel('年份').selectOption(String(baseYear));
-    // A 年金額 18,000 + B 6,000 + C 不計 0 = 24,000；花費 450 + 300 = 750。
+    // A 年金額 18,000 + B 6,000 = 24,000（C 不計入合計）；花費 450 + 300 = 750。
     await expect(group).toContainText('$750 / $24,000');
     await expect(group.locator('tr', { hasText: ITEM_A })).toContainText('$450');
+    // C 本身仍顯示期間預算 9,999/月 × 12 = 119,988，只是不列入大類合計。
+    await expect(group.locator('tr', { hasText: ITEM_C })).toContainText('$119,988');
 
     await page.getByLabel('報表期間').selectOption('month');
     await page.getByLabel('月份').selectOption('6');

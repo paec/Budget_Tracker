@@ -76,7 +76,7 @@ export function periodLabel(months) {
 }
 
 // 條目本身的月均金額（不看啟用/計入旗標），供顯示用：
-// 不啟用條目在報表仍要看得到金額，只是不列入合計。
+// 不計入合計的條目在報表仍要看得到金額，只是不列入合計。
 export function monthlyAmount(item) {
   const months = Number(item.periodMonths) || 1;
   return Number(item.amount || 0) / months;
@@ -144,7 +144,7 @@ export function buildReport(allItems, expenses, categories, period, now = new Da
     if (!expenseInPeriod(expense, period)) continue;
     const item = itemById.get(expense.budgetItemId);
     if (item) {
-      if (!item.includeInTotal) continue; // 不計入合計的條目，花費也不計
+      // 先累計每條目的實際花費供顯示；是否列入合計在下方 countedActual 決定。
       actualByItem.set(item.id, (actualByItem.get(item.id) || 0) + Number(expense.amount || 0));
     } else {
       const key = expense.category || '未分類';
@@ -165,9 +165,9 @@ export function buildReport(allItems, expenses, categories, period, now = new Da
       .filter((i) => i.category === category)
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
       .map((item) => {
-        // 顯示：不啟用條目照常顯示期間預算與實際花費；
-        // 不計入合計的條目維持 0（金額已含在其他項目，顯示會重複計算）。
-        const budget = item.includeInTotal ? periodAmount(item, period, now) : 0;
+        // 顯示：不計入合計的條目照常顯示期間預算與實際花費；
+        // 停用條目維持原行為，期間預算顯示 0。
+        const budget = item.active ? periodAmount(item, period, now) : 0;
         const actual = actualByItem.get(item.id) || 0;
         return {
           item,
@@ -175,9 +175,10 @@ export function buildReport(allItems, expenses, categories, period, now = new Da
           actual,
           remaining: budget - actual,
           usage: budget > 0 ? actual / budget : actual > 0 ? Infinity : 0,
-          // 合計：只有啟用且計入合計的條目才列入大類/總計。
+          // 合計：預算只有啟用且計入合計的條目才列入大類/總計；
+          // 花費只有計入合計的條目才列入（停用條目的花費維持原行為列入）。
           countedBudget: periodBudget(item, period, now),
-          countedActual: item.active && item.includeInTotal ? actual : 0,
+          countedActual: item.includeInTotal ? actual : 0,
         };
       });
     const budget = categoryItems.reduce((s, r) => s + r.countedBudget, 0);

@@ -12,6 +12,9 @@
   標記「不計入合計」的條目（例如已含在生活費裡的油錢）不會重複計算。
 - **花費記錄**：每筆花費選日期、對應預算條目、金額、備註，
   條目清單依花費日期的年度顯示；可依月份與關鍵字篩選、編輯、刪除。
+- **批量編輯**：預算與花費的增刪改先進「待儲存清單」（列上標未儲存/待刪除，
+  可放棄變更），按「全部儲存」才一次送到試算表，改多筆只等一次後端往返。
+  摘要與報表在儲存成功後才更新，不即時預覽待儲存數字。
 - **報表**：依大類與條目比較期間預算 vs 實際花費（使用率、剩餘額度、長條圖），
   預算基準用所選年度的那份預算；可切換整年 / 今年累計 / 單月，
   年繳、兩年繳等項目以月均攤提計算期間預算。
@@ -60,7 +63,7 @@ Google 試算表（私人；BudgetItems / Expenses / Config 三個分頁）
 ```bash
 npm install     # 安裝相依套件
 npm run dev     # 開發伺服器（預設 http://localhost:5173）
-npm test        # 預算計算邏輯測試
+npm test        # 預算計算與待儲存清單邏輯測試
 npm run test:e2e  # 真實連結 e2e（連專用測試副本，不進 CI，見 docs/TESTING.md）
 npm run build   # 建置到 dist/
 npm run preview # 預覽建置結果
@@ -98,16 +101,18 @@ Source** 選 **GitHub Actions**（workflow 也會嘗試自動啟用）。
 │   │   └── SettingsPanel.vue   # 大類 config、連接設定
 │   └── lib/
 │       ├── budget.js           # 預算攤提與報表計算（純函式，有測試）
+│       ├── pending.js          # 待儲存清單疊加/放棄/驗證（純函式，有測試）
 │       ├── api.js              # 與 Apps Script 後端溝通
 │       └── demo.js             # 示範模式假資料
 ├── apps-script/
 │   ├── Code.gs                 # 後端程式（貼進試算表的 Apps Script）
+│   ├── archive/                # 舊版 Code.gs 備份（退版用，不要部署）
 │   └── appsscript.json         # Apps Script 專案設定（參考用）
 ├── docs/SETUP.md               # 後端設定教學
 ├── docs/TESTING.md             # 測試計劃與測試項目（手動 + e2e）
 ├── playwright.config.js        # e2e 設定（本機執行，不進 CI）
 ├── e2e/                        # 真實連結 e2e（測試副本設定在 test-config.js）
-└── tests/budget.test.js        # 計算邏輯測試
+└── tests/                      # 計算邏輯與待儲存清單測試
 ```
 
 ## 資料模型

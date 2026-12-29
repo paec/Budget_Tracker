@@ -8,6 +8,8 @@
 //   假年度與複製過來的種子條目會累積在測試副本，不要在假年度放正式資料；
 //   範圍用完時 e2e 會明確報錯，屆時手動重置測試副本的假年度。
 // - 測試共用同一個瀏覽器頁面與登入狀態，序列執行（見 playwright.config.js）。
+// - 批量編輯：UI 編輯先進待儲存清單，按「全部儲存」才一次送後端；
+//   清理也用批量 deleteIds 一次刪。需要測試副本已部署批量版 Code.gs。
 import { test, expect } from '@playwright/test';
 import {
   TEST_API_URL, TEST_PASSPHRASE, E2E_YEAR_MIN, E2E_YEAR_MAX,
@@ -18,8 +20,10 @@ const CATEGORY = `E2E-${runId}大類`;
 const ITEM_A = `E2E-${runId}-月繳項目`;
 const ITEM_B = `E2E-${runId}-待刪項目`;
 const ITEM_C = `E2E-${runId}-不計項目`;
+const ITEM_D = `E2E-${runId}-批量新增項目`;
 const NOTE_A = `E2E-${runId}-花費A`;
 const NOTE_B = `E2E-${runId}-花費B`;
+const NOTE_C = `E2E-${runId}-花費C`;
 
 const state = { yearsBefore: [], summaryBase: null, summaryCopySpent: null };
 let baseYear; // 本次執行建立的第一個假年度（beforeAll 挑選）
@@ -44,16 +48,20 @@ async function api(action, payload = {}, passphrase = TEST_PASSPHRASE) {
 
 async function cleanupE2E() {
   const data = await api('bootstrap');
-  for (const expense of data.expenses) {
-    if (String(expense.name).startsWith('E2E-') || String(expense.note).startsWith('E2E-')
-      || String(expense.category).startsWith('E2E-')) {
-      await api('deleteExpense', { id: expense.id });
-    }
+  const expenseIds = data.expenses
+    .filter((expense) => String(expense.name).startsWith('E2E-')
+      || String(expense.note).startsWith('E2E-')
+      || String(expense.category).startsWith('E2E-'))
+    .map((expense) => expense.id);
+  if (expenseIds.length) {
+    await api('saveExpenses', { expenses: [], deleteIds: expenseIds });
   }
-  for (const item of data.budgetItems) {
-    if (String(item.name).startsWith('E2E-') || String(item.category).startsWith('E2E-')) {
-      await api('deleteBudgetItem', { id: item.id });
-    }
+  const itemIds = data.budgetItems
+    .filter((item) => String(item.name).startsWith('E2E-')
+      || String(item.category).startsWith('E2E-'))
+    .map((item) => item.id);
+  if (itemIds.length) {
+    await api('saveBudgetItems', { items: [], deleteIds: itemIds });
   }
   const categories = data.categories.filter((c) => !String(c).startsWith('E2E-'));
   if (categories.length !== data.categories.length) {
@@ -120,6 +128,8 @@ async function expectSummary({ year, annual, monthly, spent, remaining }) {
   ]);
 }
 
+// 表單送出只是加入待儲存清單（列標「未儲存」），不送後端；
+// 要真的儲存需再按 saveAllBudget()。摘要在全部儲存前不會變。
 async function addBudgetItem({ name, amount, includeInTotal = true }) {
   await page.getByRole('button', { name: /新增條目/ }).click();
   await page.getByRole('combobox', { name: '大類' }).selectOption(CATEGORY);
@@ -127,18 +137,32 @@ async function addBudgetItem({ name, amount, includeInTotal = true }) {
   await page.getByRole('combobox', { name: '計費頻率' }).selectOption('1'); // 月繳
   await page.getByLabel('金額').fill(String(amount));
   if (!includeInTotal) await page.getByLabel('計入合計').uncheck();
-  await page.getByRole('button', { name: '儲存', exact: true }).click();
+  await page.getByRole('button', { name: '加入待儲存', exact: true }).click();
   await expect(rowWith(name)).toBeVisible();
+  await expect(rowWith(name)).toContainText('未儲存');
 }
 
-async function editBudgetItemAmount(name, amount) {
+async function editBudgetItemAmount(name, amount, { save = true } = {}) {
   await rowWith(name).getByRole('button', { name: '編輯' }).click();
   // 表單的大類要正確帶入才送得出（空值會被瀏覽器驗證擋下）；
   // 先等它同步好，等不到就明確失敗，不要默默改選其他大類。
   await expect(page.getByRole('combobox', { name: '大類' })).toHaveValue(CATEGORY);
   await page.getByLabel('金額').fill(String(amount));
-  await page.getByRole('button', { name: '儲存', exact: true }).click();
+  await page.getByRole('button', { name: '加入待儲存', exact: true }).click();
   await expect(rowWith(name)).toContainText(`$${amount.toLocaleString('zh-TW')}`);
+  await expect(rowWith(name)).toContainText('未儲存');
+  if (save) await saveAllBudget();
+}
+
+// 按「全部儲存」一次送出待儲存清單，等清單清空（後端回傳後）才返回。
+async function saveAllBudget() {
+  await page.getByRole('button', { name: '全部儲存預算' }).click();
+  await expect(page.getByText(/預算待儲存/)).toHaveCount(0, { timeout: 30_000 });
+}
+
+async function saveAllExpenses() {
+  await page.getByRole('button', { name: '全部儲存花費' }).click();
+  await expect(page.getByText(/花費待儲存/)).toHaveCount(0, { timeout: 30_000 });
 }
 
 /* ---------- 前置 / 清理 ---------- */
@@ -277,6 +301,16 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await addBudgetItem({ name: ITEM_B, amount: 500 });
     await addBudgetItem({ name: ITEM_C, amount: 9999, includeInTotal: false });
     await expect(rowWith(ITEM_C)).toContainText('不計');
+    await expect(page.getByText('預算待儲存 3 筆')).toBeVisible();
+    // 待儲存期間摘要不即時預覽，仍是建立假年度當下的基準。
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual,
+      monthly: state.summaryBase.monthly,
+      spent: state.summaryBase.spent,
+      remaining: state.summaryBase.remaining,
+    });
+    await saveAllBudget();
     // A 1,000 + B 500 月繳 = 年預算 +18,000、月均 +1,500；
     // C 不計入合計，摘要不能把它的 9,999/月算進去。
     await expectSummary({
@@ -379,7 +413,8 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
       .selectOption({ label: `${CATEGORY} / ${ITEM_A}` });
     await page.getByLabel('金額').fill('400');
     await page.getByLabel('備註').fill(NOTE_A);
-    await page.getByRole('button', { name: '新增記錄' }).click();
+    await page.getByRole('button', { name: '加入待儲存', exact: true }).click();
+    await expect(page.getByText('花費待儲存 1 筆')).toBeVisible();
 
     await page.getByLabel('篩選年份').selectOption(String(baseYear));
     await page.getByLabel('篩選月份').selectOption('6');
@@ -388,17 +423,21 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
 
     await rowWith(NOTE_A).getByRole('button', { name: '編輯' }).click();
     await page.getByLabel('金額').fill('450');
-    await page.getByRole('button', { name: '儲存修改' }).click();
+    await page.getByRole('button', { name: '加入待儲存', exact: true }).click();
     await expect(rowWith(NOTE_A)).toContainText('$450');
+    // 編輯的是同一筆待儲存花費，筆數不增加。
+    await expect(page.getByText('花費待儲存 1 筆')).toBeVisible();
 
     await page.getByLabel('日期').fill(`${baseYear}-06-20`);
     await page.getByRole('combobox', { name: new RegExp(`預算條目（${baseYear} 年）`) })
       .selectOption({ label: `${CATEGORY} / ${ITEM_B}` });
     await page.getByLabel('金額').fill('300');
     await page.getByLabel('備註').fill(NOTE_B);
-    await page.getByRole('button', { name: '新增記錄' }).click();
+    await page.getByRole('button', { name: '加入待儲存', exact: true }).click();
     await expect(rowWith(NOTE_B)).toContainText('$300');
+    await expect(page.getByText('花費待儲存 2 筆')).toBeVisible();
     await expect(page.getByText('共 2 筆，合計 $750')).toBeVisible();
+    await saveAllExpenses();
     // 摘要仍停在所選的 baseYear：已花費 +750，剩餘同步少 750。
     await expectSummary({
       year: baseYear,
@@ -434,6 +473,10 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await gotoTab('預算');
     await selectBudgetYear(baseYear);
     await rowWith(ITEM_B).getByRole('button', { name: '刪除' }).click();
+    // 刪除先進待儲存清單：列還在並標「待刪除」，全部儲存後才消失。
+    await expect(rowWith(ITEM_B)).toContainText('待刪除');
+    await expect(page.getByText('預算待儲存 1 筆')).toBeVisible();
+    await saveAllBudget();
     await expect(rowWith(ITEM_B)).toHaveCount(0);
     // 刪 B 後摘要年預算少 6,000、月均少 500；已花費仍含 B 的 300。
     await expectSummary({
@@ -454,14 +497,106 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
       .toContainText('$300');
   });
 
-  test('刪除花費、移除大類、登出後重新連接', async () => {
+  test('批量編輯預算：放棄變更、切年度被擋、多筆一次儲存後重新載入正確', async () => {
+    await gotoTab('預算');
+    await selectBudgetYear(baseYear);
+    // 先驗證放棄變更：改 A 金額後放棄，回到已儲存值。
+    await editBudgetItemAmount(ITEM_A, 9999, { save: false });
+    await page.getByRole('button', { name: '放棄預算變更' }).click();
+    await expect(page.getByText(/預算待儲存/)).toHaveCount(0);
+    await expect(rowWith(ITEM_A)).toContainText('$1,500');
+
+    // 一次改多筆：A 1,500→1,600、新增 D 100、刪除 C（不計項目）。
+    await editBudgetItemAmount(ITEM_A, 1600, { save: false });
+    // 有待儲存變更時切換年度被擋下，停在 baseYear。
+    await page.getByLabel('預算年度').selectOption(String(copyYear));
+    await expect(page.getByText(/請先「全部儲存」或「放棄變更」，再切換年度/)).toBeVisible();
+    await expect(page.getByRole('heading', { name: `${baseYear} 年預算條目` })).toBeVisible();
+    await expect(page.getByLabel('預算年度')).toHaveValue(String(baseYear));
+    await addBudgetItem({ name: ITEM_D, amount: 100 });
+    await rowWith(ITEM_C).getByRole('button', { name: '刪除' }).click();
+    await expect(rowWith(ITEM_C)).toContainText('待刪除');
+    await expect(page.getByText('預算待儲存 3 筆')).toBeVisible();
+    // 全部儲存前摘要不變（A 已刪 B 後的基準：年預算 +18,000）。
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual + 18_000,
+      monthly: state.summaryBase.monthly + 1_500,
+      spent: state.summaryBase.spent + 750,
+      remaining: state.summaryBase.remaining + 18_000 - 750,
+    });
+    await saveAllBudget();
+    await expect(rowWith(ITEM_C)).toHaveCount(0);
+    // A +100/月、D +100/月：年預算再 +2,400、月均再 +200。
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual + 20_400,
+      monthly: state.summaryBase.monthly + 1_700,
+      spent: state.summaryBase.spent + 750,
+      remaining: state.summaryBase.remaining + 20_400 - 750,
+    });
+    // 重新載入後三筆變更都還在（已寫入試算表）。
+    await page.reload();
+    await expect(page.locator('nav.tabs')).toBeVisible();
+    await selectBudgetYear(baseYear);
+    await expect(rowWith(ITEM_A)).toContainText('$1,600');
+    await expect(rowWith(ITEM_D)).toContainText('$100');
+    await expect(rowWith(ITEM_C)).toHaveCount(0);
+  });
+
+  test('批量編輯花費：新增、修改、刪除一次儲存後重新載入正確', async () => {
     await gotoTab('花費記錄');
     await page.getByLabel('篩選年份').selectOption(String(baseYear));
     await page.getByLabel('篩選月份').selectOption('6');
     await page.getByPlaceholder('搜尋關鍵字').fill(runId);
-    await rowWith(NOTE_B).getByRole('button', { name: '刪除' }).click();
-    await expect(rowWith(NOTE_B)).toHaveCount(0);
     await expect(rowWith(NOTE_A)).toContainText('$450');
+    await expect(rowWith(NOTE_B)).toContainText('$300');
+
+    // 新增 C 100、修改 A 450→500、刪除 B，累積成一批。
+    await page.getByLabel('日期').fill(`${baseYear}-06-25`);
+    await page.getByRole('combobox', { name: new RegExp(`預算條目（${baseYear} 年）`) })
+      .selectOption({ label: `${CATEGORY} / ${ITEM_A}` });
+    await page.getByLabel('金額').fill('100');
+    await page.getByLabel('備註').fill(NOTE_C);
+    await page.getByRole('button', { name: '加入待儲存', exact: true }).click();
+    await rowWith(NOTE_A).getByRole('button', { name: '編輯' }).click();
+    await page.getByLabel('金額').fill('500');
+    await page.getByRole('button', { name: '加入待儲存', exact: true }).click();
+    await rowWith(NOTE_B).getByRole('button', { name: '刪除' }).click();
+    await expect(rowWith(NOTE_B)).toContainText('待刪除');
+    await expect(page.getByText('花費待儲存 3 筆')).toBeVisible();
+    // 明細合計不含待刪除的 B：500 + 100 = 600；摘要已花費尚未更新。
+    await expect(page.getByText('共 3 筆，合計 $600')).toBeVisible();
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual + 20_400,
+      monthly: state.summaryBase.monthly + 1_700,
+      spent: state.summaryBase.spent + 750,
+      remaining: state.summaryBase.remaining + 20_400 - 750,
+    });
+    await saveAllExpenses();
+    await expect(rowWith(NOTE_B)).toHaveCount(0);
+    await expect(page.getByText('共 2 筆，合計 $600')).toBeVisible();
+    await expectSummary({
+      year: baseYear,
+      annual: state.summaryBase.annual + 20_400,
+      monthly: state.summaryBase.monthly + 1_700,
+      spent: state.summaryBase.spent + 600,
+      remaining: state.summaryBase.remaining + 20_400 - 600,
+    });
+    // 重新載入後花費變更都還在。
+    await page.reload();
+    await expect(page.locator('nav.tabs')).toBeVisible();
+    await gotoTab('花費記錄');
+    await page.getByLabel('篩選年份').selectOption(String(baseYear));
+    await page.getByLabel('篩選月份').selectOption('6');
+    await page.getByPlaceholder('搜尋關鍵字').fill(runId);
+    await expect(rowWith(NOTE_A)).toContainText('$500');
+    await expect(rowWith(NOTE_C)).toContainText('$100');
+    await expect(rowWith(NOTE_B)).toHaveCount(0);
+  });
+
+  test('移除大類、登出後重新連接', async () => {
 
     await gotoTab('設定');
     await page.locator('.category-list li', { hasText: CATEGORY })

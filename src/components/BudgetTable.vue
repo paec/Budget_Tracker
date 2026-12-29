@@ -22,6 +22,9 @@ const emit = defineEmits(['save', 'remove', 'cancel-remove', 'change-year', 'cre
 
 const currentYear = new Date().getFullYear();
 const missingCurrentYear = computed(() => !props.years.includes(currentYear));
+// 年度與報表雙向連動後，selectedYear 可能是「有花費但未建預算」的年份，
+// 不在 years 裡；選單要包含它，否則選單會顯示空白。
+const yearOptions = computed(() => [...new Set([...props.years, props.year])].sort((a, b) => a - b));
 
 const grouped = computed(() => {
   const order = [...props.categories];
@@ -102,7 +105,7 @@ watch(() => props.year, () => {
       <h2>{{ year }} 年預算條目</h2>
       <div class="row">
         <select :value="year" aria-label="預算年度" @change="onYearChange">
-          <option v-for="y in years" :key="y" :value="y">{{ y }} 年</option>
+          <option v-for="y in yearOptions" :key="y" :value="y">{{ y }} 年</option>
         </select>
         <button @click="startAddYear">＋ 新增年度</button>
         <button class="primary" @click="startAdd">＋ 新增條目</button>

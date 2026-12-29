@@ -467,6 +467,17 @@ test.describe.serial('Budget Tracker 真實連結 e2e', () => {
     await page.getByLabel('報表期間').selectOption('ytd');
     // 假年度是未來年度，已過月份為 0，期間預算為 0（花費仍列出）。
     await expect(group).toContainText('$750 / $0');
+
+    // 年度雙向連動：報表改到 copyYear，預算分頁與摘要跟著切；
+    // 預算改回 baseYear，報表年份也跟著回來。
+    await page.getByLabel('報表期間').selectOption('year');
+    await page.getByLabel('年份').selectOption(String(copyYear));
+    await gotoTab('預算');
+    await expect(page.getByRole('heading', { name: `${copyYear} 年預算條目` })).toBeVisible();
+    await expect(page.getByLabel('預算年度')).toHaveValue(String(copyYear));
+    await selectBudgetYear(baseYear);
+    await gotoTab('報表');
+    await expect(page.getByLabel('年份')).toHaveValue(String(baseYear));
   });
 
   test('刪除預算條目後，花費以孤兒歸戶到原大類', async () => {

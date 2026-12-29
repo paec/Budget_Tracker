@@ -11,7 +11,15 @@ const props = defineProps({
 });
 
 // period 由 App 持有（v-model:period），切 tab 回來保持使用者選的期間。
+// 年度與預算分頁雙向連動：改年份不直接寫 period.year，而是 emit 給
+// App 的 changeYear()，由它同步 selectedYear（有待儲存變更時會擋下）。
 const period = defineModel('period', { type: Object, required: true });
+const emit = defineEmits(['change-year']);
+function onYearChange(event) {
+  emit('change-year', Number(event.target.value));
+  // App 可能擋下切換（有待儲存變更）：把選單視覺值重置回目前年度。
+  event.target.value = String(period.value.year);
+}
 const now = new Date();
 const years = computed(() => {
   const set = new Set([now.getFullYear(), ...props.years]);
@@ -33,7 +41,7 @@ const barWidth = (usage) => `${Math.min(100, Math.max(0, (isFinite(usage) ? usag
           <option value="ytd">今年累計（預算按已過月份攤提）</option>
           <option value="month">單月</option>
         </select>
-        <select v-model.number="period.year" aria-label="年份">
+        <select :value="period.year" aria-label="年份" @change="onYearChange">
           <option v-for="y in years" :key="y" :value="y">{{ y }} 年</option>
         </select>
         <select v-if="period.mode === 'month'" v-model.number="period.month" aria-label="月份">

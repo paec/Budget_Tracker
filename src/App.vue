@@ -44,6 +44,8 @@ const notice = ref('');
 const tab = ref('budget');
 // 報表期間（模式/年/月）放在 App 而不是 ReportPanel：切 tab 會銷毀
 // ReportPanel，狀態放元件裡的話切回來會重置回當年。
+// 年度與預算分頁雙向連動：reportPeriod.year 永遠等於 selectedYear，
+// 兩邊改年度都走 changeYear()，有待儲存變更時一併擋下。
 const reportPeriod = reactive({
   mode: 'year',
   year: new Date().getFullYear(),
@@ -165,6 +167,7 @@ function applyData(result) {
     selectedYear.value = defaultSelectedYearOf(budgetYears.value);
   }
   preferredYear = null;
+  reportPeriod.year = selectedYear.value;
 }
 
 const MUTATE_MESSAGES = {
@@ -316,6 +319,7 @@ function changeYear(year) {
   }
   error.value = '';
   selectedYear.value = year;
+  reportPeriod.year = year;
 }
 
 const saveCategories = (next) =>
@@ -338,6 +342,7 @@ async function createBudgetYear(year) {
     budgetItems.value = [...budgetItems.value, ...copies];
     budgetYears.value = [...budgetYears.value, year].sort((a, b) => a - b);
     selectedYear.value = year;
+    reportPeriod.year = year;
   });
   preferredYear = null;
   if (!error.value) {
@@ -432,6 +437,7 @@ function logout() {
         v-model:period="reportPeriod"
         :items="budgetItems" :expenses="expenses" :categories="categories"
         :years="budgetYears" :symbol="symbol"
+        @change-year="changeYear"
       />
       <SettingsPanel
         v-else

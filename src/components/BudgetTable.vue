@@ -81,6 +81,14 @@ function confirmRemove(item) {
   }
 }
 
+function onYearChange(event) {
+  emit('change-year', Number(event.target.value));
+  // App 可能擋下切換（有待儲存變更）：把選單視覺值重置回目前年度，
+  // 否則綁定值沒變、Vue 不會重設 DOM，選單會停在被擋下的年份。
+  // App 接受切換時 props.year 更新，綁定會把選單設到新年度。
+  event.target.value = String(props.year);
+}
+
 // 切換年度時關掉進行中的表單，避免把條目存到錯的年度。
 watch(() => props.year, () => {
   editing.value = null;
@@ -93,7 +101,7 @@ watch(() => props.year, () => {
     <div class="row spread">
       <h2>{{ year }} 年預算條目</h2>
       <div class="row">
-        <select :value="year" aria-label="預算年度" @change="emit('change-year', Number($event.target.value))">
+        <select :value="year" aria-label="預算年度" @change="onYearChange">
           <option v-for="y in years" :key="y" :value="y">{{ y }} 年</option>
         </select>
         <button @click="startAddYear">＋ 新增年度</button>

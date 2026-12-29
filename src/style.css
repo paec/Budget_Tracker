@@ -109,6 +109,17 @@ th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--bord
 th { color: var(--muted); font-weight: 600; font-size: 13px; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.dim { opacity: 0.55; }
+tr.pending-modified { background: #fff8e1; }
+tr.pending-delete { opacity: 0.55; }
+tr.pending-delete td:not(.actions) { text-decoration: line-through; }
+.tag.pending-tag { background: #fef3c7; color: #92400e; font-weight: 600; }
+.tabs button.active .tag.pending-tag { background: #f59e0b; color: #fff; }
+.pending-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: #fffbeb; border: 1px solid #f59e0b; border-radius: 10px;
+  padding: 10px 14px;
+}
+.pending-bar span { flex: 1; min-width: 200px; }
 
 .group { margin-bottom: 20px; }
 .bar { height: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin: 6px 0 10px; }

@@ -1,6 +1,8 @@
 <script setup>
 // 單一年度的預算條目：年份切換、新增年度（預設複製前一年度）、條目增刪改。
-// props.items 已由 App 篩選為 props.year 那一年度的條目。
+// props.items 已由 App 篩選為 props.year 那一年度的條目，並疊上待儲存清單
+// （列上 _pending 標記 new/modified/delete）。表單送出與刪除都只是加入
+// 待儲存清單（emit save/remove），按 App 的「全部儲存」才一次送後端。
 import { computed, reactive, ref, watch } from 'vue';
 import {
   PERIOD_OPTIONS, annualBudget, copySourceYear, defaultNewBudgetYear,
@@ -16,7 +18,7 @@ const props = defineProps({
   symbol: { type: String, default: '$' },
   saving: { type: Boolean, default: false },
 });
-const emit = defineEmits(['save', 'remove', 'change-year', 'create-year']);
+const emit = defineEmits(['save', 'remove', 'cancel-remove', 'change-year', 'create-year']);
 
 const currentYear = new Date().getFullYear();
 const missingCurrentYear = computed(() => !props.years.includes(currentYear));
@@ -60,7 +62,7 @@ function startAdd() {
   editing.value = reactive({
     id: '', year: props.year, category: props.categories[0] || '', name: '', periodMonths: 1,
     amount: 0, note: '', includeInTotal: true,
-    sortOrder: props.items.length + 1,
+    sortOrder: props.items.reduce((max, i) => Math.max(max, i.sortOrder ?? 0), 0) + 1,
   });
 }
 function startEdit(item) {
@@ -71,7 +73,10 @@ function submit() {
   editing.value = null;
 }
 function confirmRemove(item) {
-  if (window.confirm(`刪除 ${props.year} 年預算條目「${item.category} / ${item.name}」？其他年度不受影響，已記錄的花費會保留。`)) {
+  const message = item._pending === 'new'
+    ? `取消新增「${item.category} / ${item.name}」？這筆還沒儲存，取消後不會送到試算表。`
+    : `刪除 ${props.year} 年預算條目「${item.category} / ${item.name}」？會先加入待儲存清單，按「全部儲存」後才真的刪除；其他年度不受影響，已記錄的花費會保留。`;
+  if (window.confirm(message)) {
     emit('remove', item);
   }
 }
@@ -134,8 +139,9 @@ watch(() => props.year, () => {
       <label>備註 <input v-model="editing.note" placeholder="選填" /></label>
       <label class="check"><input v-model="editing.includeInTotal" type="checkbox" /> 計入合計</label>
       <div class="row">
-        <button class="primary" type="submit" :disabled="saving">儲存</button>
+        <button class="primary" type="submit" :disabled="saving">加入待儲存</button>
         <button type="button" @click="editing = null">取消</button>
+        <span class="muted small">加入後可接著改下一筆，按上方「全部儲存」才一次送到試算表。</span>
       </div>
     </form>
 
@@ -146,16 +152,28 @@ watch(() => props.year, () => {
           <tr><th>項目</th><th>頻率</th><th class="num">金額</th><th class="num">月均</th><th class="num">年金額</th><th>備註</th><th></th></tr>
         </thead>
         <tbody>
-          <tr v-for="item in group.items" :key="item.id" :class="{ dim: !item.includeInTotal }">
-            <td>{{ item.name }}<span v-if="!item.includeInTotal" class="tag">不計</span></td>
+          <tr
+            v-for="item in group.items" :key="item.id"
+            :class="{ dim: !item.includeInTotal, 'pending-delete': item._pending === 'delete', 'pending-modified': item._pending && item._pending !== 'delete' }"
+          >
+            <td>
+              {{ item.name }}<span v-if="!item.includeInTotal" class="tag">不計</span>
+              <span v-if="item._pending === 'delete'" class="tag pending-tag">待刪除</span>
+              <span v-else-if="item._pending" class="tag pending-tag">未儲存</span>
+            </td>
             <td>{{ periodLabel(item.periodMonths) }}</td>
             <td class="num">{{ formatMoney(item.amount, symbol) }}</td>
             <td class="num">{{ formatMoney(monthlyBudget(item) || item.amount / item.periodMonths, symbol) }}</td>
             <td class="num">{{ formatMoney(annualBudget(item) || (item.amount / item.periodMonths) * 12, symbol) }}</td>
             <td class="muted">{{ item.note }}</td>
             <td class="actions">
-              <button @click="startEdit(item)">編輯</button>
-              <button class="danger" @click="confirmRemove(item)">刪除</button>
+              <template v-if="item._pending === 'delete'">
+                <button :disabled="saving" @click="emit('cancel-remove', item)">取消刪除</button>
+              </template>
+              <template v-else>
+                <button :disabled="saving" @click="startEdit(item)">編輯</button>
+                <button class="danger" :disabled="saving" @click="confirmRemove(item)">刪除</button>
+              </template>
             </td>
           </tr>
         </tbody>

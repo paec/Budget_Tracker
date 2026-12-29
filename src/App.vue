@@ -305,6 +305,10 @@ function blockedByPending(actionLabel) {
   error.value = `有待儲存變更（預算 ${pendingBudgetCount.value} 筆、花費 ${pendingExpensesCount.value} 筆），請先「全部儲存」或「放棄變更」，再${actionLabel}。`;
   return true;
 }
+function saveConnectionGuarded({ apiUrl, passphrase }) {
+  if (blockedByPending('更換連接設定')) return;
+  connect({ apiUrl, passphrase: passphrase || connection.value.passphrase }, '儲存並重新連接中…');
+}
 function changeYear(year) {
   if (hasPending(pendingBudget.value)) {
     error.value = `預算有 ${pendingBudgetCount.value} 筆待儲存變更，請先「全部儲存」或「放棄變更」，再切換年度。`;
@@ -433,7 +437,7 @@ function logout() {
         v-else
         :categories="categories" :api-url="effectiveApiUrl" :demo-mode="demoMode" :saving="saving"
         @save-categories="saveCategories"
-        @save-connection="({ apiUrl, passphrase }) => connect({ apiUrl, passphrase: passphrase || connection.passphrase }, '儲存並重新連接中…')"
+        @save-connection="saveConnectionGuarded"
         @logout="logout"
         @exit-demo="connected = false; demoMode = false; pendingBudget = emptyPending(); pendingExpenses = emptyPending()"
       />

@@ -17,6 +17,13 @@
  * - 舊版遷移：BudgetItems 沒有 year 欄位或 year 空白的既有條目，
  *   會在第一次執行新版時自動補上「今年」；若既有預算其實屬於其他年度，
  *   直接在試算表把 year 欄改成正確年份即可。
+ * - 批量編輯（2026-12-29）：預算與花費的增刪改改走 saveBudgetItems /
+ *   saveExpenses，一次請求送多筆（upserts + deleteIds），先全部驗證、
+ *   再一次寫回；舊的四個單筆 action 已移除，退版須前後端一起退
+ *   （舊版備份在 apps-script/archive/Code-2026-12-29.gs）。
+ *   已停用的 active 欄會在第一次執行新版時自動刪除（冪等遷移），
+ *   退版貼回舊版前須先手動把 active 欄加回 includeInTotal 與
+ *   sortOrder 之間（值填 TRUE），否則舊版照欄位順序寫入會錯位。
  */
 
 var SHEETS = {
@@ -27,7 +34,7 @@ var SHEETS = {
 
 var HEADERS = {
   // year 加在最後一欄，舊版試算表遷移時只需在尾端補欄位、不動既有欄位順序。
-  BudgetItems: ['id', 'category', 'name', 'periodMonths', 'amount', 'note', 'includeInTotal', 'active', 'sortOrder', 'updatedAt', 'year'],
+  BudgetItems: ['id', 'category', 'name', 'periodMonths', 'amount', 'note', 'includeInTotal', 'sortOrder', 'updatedAt', 'year'],
   Expenses: ['id', 'date', 'budgetItemId', 'category', 'name', 'amount', 'note', 'createdAt', 'updatedAt'],
   Config: ['key', 'value'],
 };
@@ -66,22 +73,16 @@ function doPost(e) {
           data = readAll_();
           data.seeded = seeded;
           return data;
-        case 'saveBudgetItem':
-          saveBudgetItem_(payload.item);
-          return readAll_();
-        case 'deleteBudgetItem':
-          deleteRowById_(SHEETS.budget, payload.id);
+        case 'saveBudgetItems':
+          saveBudgetItems_(payload.items, payload.deleteIds);
           return readAll_();
         case 'createBudgetYear':
           var created = createBudgetYear_(payload.year);
           data = readAll_();
           data.createdYear = created;
           return data;
-        case 'saveExpense':
-          saveExpense_(payload.expense);
-          return readAll_();
-        case 'deleteExpense':
-          deleteRowById_(SHEETS.expenses, payload.id);
+        case 'saveExpenses':
+          saveExpenses_(payload.expenses, payload.deleteIds);
           return readAll_();
         case 'saveCategories':
           saveCategories_(payload.categories);
@@ -133,9 +134,20 @@ function ensureWorkbook_() {
       sheet.setFrozenRows(1);
       return;
     }
-    // 舊版分頁缺新欄位（例如 year）時補在尾端，不動既有欄位順序。
     var header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]
       .map(function (c) { return String(c).trim(); });
+    // 已停用的 active 欄遷移刪除（冪等）：刪欄與新版程式同批生效，
+    // 後端照欄位順序/名稱寫入，欄位留著會讓新舊版欄位對不齊。
+    // 在 doPost 的鎖內執行；刪完後表頭沒有 active，每次檢查直接跳過。
+    if (name === SHEETS.budget) {
+      var activeCol = header.indexOf('active');
+      while (activeCol !== -1) {
+        sheet.deleteColumn(activeCol + 1);
+        header.splice(activeCol, 1);
+        activeCol = header.indexOf('active');
+      }
+    }
+    // 舊版分頁缺新欄位（例如 year）時補在尾端，不動既有欄位順序。
     HEADERS[name].forEach(function (col) {
       if (header.indexOf(col) === -1) {
         header.push(col);
@@ -156,7 +168,7 @@ function ensureWorkbook_() {
   var year = currentYear_();
   var rows = seed.items.map(function (item, index) {
     return [Utilities.getUuid(), item.category, item.name, item.periodMonths, item.amount,
-      item.note, item.includeInTotal, true, index + 1, now, year];
+      item.note, item.includeInTotal, index + 1, now, year];
   });
   budgetSheet.getRange(2, 1, rows.length, HEADERS.BudgetItems.length).setValues(rows);
   if (!readCategories_().length) saveCategories_(seed.categories);
@@ -268,7 +280,6 @@ function readAll_() {
       amount: Number(row.amount) || 0,
       note: String(row.note || ''),
       includeInTotal: toBool_(row.includeInTotal, true),
-      active: toBool_(row.active, true),
       sortOrder: Number(row.sortOrder) || 0,
     };
   });
@@ -356,25 +367,47 @@ function normalizeDate_(value) {
 
 /* ---------- 寫入 ---------- */
 
-function saveBudgetItem_(item) {
-  if (!item) throw new Error('缺少預算條目資料。');
+/**
+ * 批量儲存預算條目：items 是新增/修改的條目陣列（id 由前端產生，
+ * 重送同一批以 id 對應、不會重複），deleteIds 是要刪除的 id 陣列。
+ * 先全部驗證，任一筆不合格整批拒絕（不寫入任何一筆），
+ * 錯誤訊息指出是哪一筆。
+ */
+function saveBudgetItems_(items, deleteIds) {
+  var batch = normalizeBatch_(items, deleteIds, '預算條目');
+  var now = new Date().toISOString();
+  var rows = batch.upserts.map(function (item, index) {
+    return validateBudgetItem_(item, index, now);
+  });
+  applyBatch_(SHEETS.budget, rows, batch.deleteIds);
+  registerBudgetYears_(rows.map(function (row) { return row.year; }));
+}
+
+function validateBudgetItem_(item, index, now) {
+  var label = '第 ' + (index + 1) + ' 筆預算條目' +
+    (item && item.name ? '「' + String(item.name).trim() + '」' : '');
+  if (!item) throw new Error(label + '：缺少預算條目資料。');
   var category = String(item.category || '').trim();
   var name = String(item.name || '').trim();
   var amount = Number(item.amount);
   var periodMonths = Number(item.periodMonths);
-  if (!category || !name) throw new Error('大類與項目名稱不能空白。');
-  if (!isFinite(amount) || amount < 0) throw new Error('金額必須是 0 以上的數字。');
-  if (!isFinite(periodMonths) || periodMonths <= 0) throw new Error('計費頻率不正確。');
+  if (!category || !name) throw new Error(label + '：大類與項目名稱不能空白。');
+  if (!isFinite(amount) || amount < 0) throw new Error(label + '：金額必須是 0 以上的數字。');
+  if (!isFinite(periodMonths) || periodMonths <= 0) throw new Error(label + '：計費頻率不正確。');
   var year = Number(item.year) || currentYear_(); // 舊版前端沒帶 year 時視為今年
-  if (year < 2000 || year > 2100) throw new Error('預算年度不正確。');
-
-  var row = [
-    item.id || Utilities.getUuid(), category, name, periodMonths, amount,
-    String(item.note || ''), item.includeInTotal !== false, item.active !== false,
-    Number(item.sortOrder) || 0, new Date().toISOString(), year,
-  ];
-  upsertRow_(SHEETS.budget, row);
-  registerBudgetYear_(year);
+  if (year % 1 !== 0 || year < 2000 || year > 2100) throw new Error(label + '：預算年度不正確。');
+  return {
+    id: String(item.id || Utilities.getUuid()),
+    category: category,
+    name: name,
+    periodMonths: periodMonths,
+    amount: amount,
+    note: String(item.note || ''),
+    includeInTotal: item.includeInTotal !== false,
+    sortOrder: Number(item.sortOrder) || 0,
+    updatedAt: now,
+    year: year,
+  };
 }
 
 /**
@@ -411,7 +444,7 @@ function createBudgetYear_(yearValue) {
         return [
           Utilities.getUuid(), String(row.category || ''), String(row.name || ''),
           Number(row.periodMonths) || 1, Number(row.amount) || 0, String(row.note || ''),
-          toBool_(row.includeInTotal, true), toBool_(row.active, true),
+          toBool_(row.includeInTotal, true),
           Number(row.sortOrder) || 0, now, year,
         ];
       });
@@ -426,22 +459,130 @@ function createBudgetYear_(yearValue) {
   return { year: year, sourceYear: sourceYear, copied: copied };
 }
 
-function saveExpense_(expense) {
-  if (!expense) throw new Error('缺少花費資料。');
+/**
+ * 批量儲存花費：expenses 是新增/修改的花費陣列（id 由前端產生），
+ * deleteIds 是要刪除的 id 陣列。先全部驗證，任一筆不合格整批拒絕。
+ * 既有花費的 createdAt 在合併寫入時保留原值，新花費填當下時間。
+ */
+function saveExpenses_(expenses, deleteIds) {
+  var batch = normalizeBatch_(expenses, deleteIds, '花費');
+  var now = new Date().toISOString();
+  var rows = batch.upserts.map(function (expense, index) {
+    return validateExpense_(expense, index, now);
+  });
+  applyBatch_(SHEETS.expenses, rows, batch.deleteIds);
+}
+
+function validateExpense_(expense, index, now) {
+  var label = '第 ' + (index + 1) + ' 筆花費' +
+    (expense && expense.date ? '（' + String(expense.date) + '）' : '');
+  if (!expense) throw new Error(label + '：缺少花費資料。');
   var date = String(expense.date || '');
   var amount = Number(expense.amount);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式應為 YYYY-MM-DD。');
-  if (!expense.budgetItemId) throw new Error('請選擇預算條目。');
-  if (!isFinite(amount) || amount < 0) throw new Error('金額必須是 0 以上的數字。');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(label + '：日期格式應為 YYYY-MM-DD。');
+  if (!expense.budgetItemId) throw new Error(label + '：請選擇預算條目。');
+  if (!isFinite(amount) || amount < 0) throw new Error(label + '：金額必須是 0 以上的數字。');
+  return {
+    id: String(expense.id || Utilities.getUuid()),
+    date: date,
+    budgetItemId: String(expense.budgetItemId),
+    category: String(expense.category || ''),
+    name: String(expense.name || ''),
+    amount: amount,
+    note: String(expense.note || ''),
+    createdAt: now, // 既有列合併時保留原 createdAt，見 applyBatch_
+    updatedAt: now,
+  };
+}
 
-  var existing = expense.id ? findRow_(SHEETS.expenses, expense.id) : null;
-  var now = new Date().toISOString();
-  var row = [
-    expense.id || Utilities.getUuid(), date, String(expense.budgetItemId),
-    String(expense.category || ''), String(expense.name || ''), amount,
-    String(expense.note || ''), existing ? existing.createdAt : now, now,
-  ];
-  upsertRow_(SHEETS.expenses, row);
+/**
+ * 檢查批量 payload 形狀：upserts / deleteIds 必須是陣列（可省略視為空），
+ * 同一批內 id 不可重複、也不可同時出現在 upserts 與 deleteIds。
+ * 空清單（兩邊都空）是合法的 no-op。
+ */
+function normalizeBatch_(upserts, deleteIds, label) {
+  if (upserts === undefined || upserts === null) upserts = [];
+  if (deleteIds === undefined || deleteIds === null) deleteIds = [];
+  if (!Array.isArray(upserts)) throw new Error(label + '清單格式不正確。');
+  if (!Array.isArray(deleteIds)) throw new Error(label + '刪除清單格式不正確。');
+  var seen = {};
+  upserts.forEach(function (row, index) {
+    if (!row || !row.id) return; // 沒帶 id 的新筆在驗證階段產生 id，不參與重複檢查
+    var id = String(row.id);
+    if (seen[id]) throw new Error('第 ' + (index + 1) + ' 筆' + label + '與前面重複（id 相同），整批未儲存。');
+    seen[id] = true;
+  });
+  var deletes = [];
+  deleteIds.forEach(function (id) {
+    var key = String(id || '');
+    if (!key) return;
+    if (seen[key]) throw new Error(label + '同一筆同時出現在修改與刪除清單，整批未儲存。');
+    if (deletes.indexOf(key) === -1) deletes.push(key);
+  });
+  return { upserts: upserts, deleteIds: deletes };
+}
+
+/**
+ * 把一批 upserts / deleteIds 合併進工作表：讀整張表、在記憶體套用、
+ * 整段資料範圍一次 setValues 寫回，刪除後列數變少就清除尾端多餘列。
+ * 只覆寫 row 物件有的欄位，列上其他欄位（含未知欄位、既有花費的
+ * createdAt）保留原值；新列沒有的欄位填空白。
+ * 注意：整表重寫會把公式欄位寫成計算後的值（本表欄位皆為純值）。
+ */
+function applyBatch_(sheetName, rows, deleteIds) {
+  if (!rows.length && !deleteIds.length) return; // 空清單 no-op
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+  var lastRow = sheet.getLastRow();
+  var width = Math.max(sheet.getLastColumn(), HEADERS[sheetName].length);
+  var values = lastRow > 0
+    ? sheet.getRange(1, 1, lastRow, width).getValues()
+    : [HEADERS[sheetName].slice()];
+  var header = values[0].map(function (c) { return String(c).trim(); });
+  var idCol = header.indexOf('id');
+  if (idCol === -1) throw new Error(sheetName + ' 分頁缺少 id 欄位。');
+
+  var upsertById = {};
+  rows.forEach(function (row) { upsertById[String(row.id)] = row; });
+  var deleteSet = {};
+  deleteIds.forEach(function (id) { deleteSet[String(id)] = true; });
+
+  var oldDataCount = 0;
+  var result = [];
+  var applied = {};
+  for (var i = 1; i < values.length; i++) {
+    var existing = values[i];
+    var isBlank = existing.every(function (c) { return c === '' || c === null; });
+    if (isBlank) continue;
+    oldDataCount += 1;
+    var id = String(existing[idCol] || '');
+    if (deleteSet[id]) continue;
+    var update = upsertById[id];
+    if (!update) {
+      result.push(existing.slice());
+      continue;
+    }
+    applied[id] = true;
+    result.push(header.map(function (col, colIndex) {
+      if (col === 'createdAt' && existing[colIndex] !== '' && existing[colIndex] !== null) {
+        return existing[colIndex]; // 既有花費保留原建立時間
+      }
+      return Object.prototype.hasOwnProperty.call(update, col) ? update[col] : existing[colIndex];
+    }));
+  }
+  rows.forEach(function (row) {
+    if (applied[String(row.id)]) return;
+    result.push(header.map(function (col) {
+      return Object.prototype.hasOwnProperty.call(row, col) ? row[col] : '';
+    }));
+  });
+
+  if (result.length) {
+    sheet.getRange(2, 1, result.length, width).setValues(result);
+  }
+  if (result.length < oldDataCount) {
+    // 刪除後列數變少：清掉尾端多出來的舊列，避免殘留已刪除資料。
+    sheet.getRange(2 + result.length, 1, oldDataCount - result.length, width).clearContent();
+  }
 }
 
 function saveCategories_(categories) {
@@ -452,9 +593,20 @@ function saveCategories_(categories) {
 
 /** 把年度登記到 Config 的 budgetYears（已登記就不重複寫）。 */
 function registerBudgetYear_(year) {
+  registerBudgetYears_([year]);
+}
+
+/** 一次登記多個年度，只讀寫一次 Config（批量儲存用）。 */
+function registerBudgetYears_(newYears) {
   var years = readBudgetYears_();
-  if (years.indexOf(year) !== -1) return;
-  years.push(year);
+  var changed = false;
+  newYears.forEach(function (year) {
+    if (years.indexOf(year) === -1) {
+      years.push(year);
+      changed = true;
+    }
+  });
+  if (!changed) return;
   years.sort(function (a, b) { return a - b; });
   saveConfigValue_('budgetYears', JSON.stringify(years));
 }
@@ -469,39 +621,6 @@ function saveConfigValue_(key, value) {
     }
   }
   sheet.appendRow([key, value]);
-}
-
-function findRow_(sheetName, id) {
-  var rows = readRows_(sheetName);
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].id) === String(id)) return rows[i];
-  }
-  return null;
-}
-
-function upsertRow_(sheetName, row) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
-  var values = sheet.getDataRange().getValues();
-  for (var i = 1; i < values.length; i++) {
-    if (String(values[i][0]) === String(row[0])) {
-      sheet.getRange(i + 1, 1, 1, row.length).setValues([row]);
-      return;
-    }
-  }
-  sheet.appendRow(row);
-}
-
-function deleteRowById_(sheetName, id) {
-  if (!id) throw new Error('缺少要刪除的 id。');
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
-  var values = sheet.getDataRange().getValues();
-  for (var i = 1; i < values.length; i++) {
-    if (String(values[i][0]) === String(id)) {
-      sheet.deleteRow(i + 1);
-      return;
-    }
-  }
-  throw new Error('找不到要刪除的資料（可能已被刪除，請重新載入）。');
 }
 
 /* ---------- 工具 ---------- */

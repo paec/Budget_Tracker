@@ -1,4 +1,8 @@
 <script setup>
+// 花費記錄：表單送出與刪除都只是加入待儲存清單（emit save/remove），
+// 按 App 的「全部儲存」才一次送後端。props.expenses 已疊上待儲存清單
+// （列上 _pending 標記 new/modified/delete）；props.items 是疊加後的
+// 預算條目，待刪除的條目不可選，快照在全部儲存當下由 App 重新解析。
 import { computed, reactive, ref, watch } from 'vue';
 import { filterExpenses, formatMoney, itemYear } from '../lib/budget.js';
 
@@ -8,7 +12,7 @@ const props = defineProps({
   symbol: { type: String, default: '$' },
   saving: { type: Boolean, default: false },
 });
-const emit = defineEmits(['save', 'remove']);
+const emit = defineEmits(['save', 'remove', 'cancel-remove']);
 
 const now = new Date();
 const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -26,7 +30,7 @@ const keyword = ref('');
 // 花費對應「花費日期那一年度」的預算條目，跨年度不會記到別年的預算上。
 const formYear = computed(() => Number(String(form.date).slice(0, 4)));
 const yearItems = computed(() =>
-  props.items.filter((i) => itemYear(i) === formYear.value),
+  props.items.filter((i) => itemYear(i) === formYear.value && i._pending !== 'delete'),
 );
 const selectableItems = computed(() => {
   const selected = props.items.find((i) => i.id === form.budgetItemId);
@@ -47,7 +51,12 @@ const visible = computed(() =>
     year: filterYear.value, month: filterMonth.value, keyword: keyword.value,
   }).sort((a, b) => String(b.date).localeCompare(String(a.date))),
 );
-const visibleTotal = computed(() => visible.value.reduce((s, e) => s + Number(e.amount || 0), 0));
+// 合計不含待刪除列（刪除線顯示），其餘含未儲存的新增/修改。
+const visibleTotal = computed(() =>
+  visible.value
+    .filter((e) => e._pending !== 'delete')
+    .reduce((s, e) => s + Number(e.amount || 0), 0),
+);
 
 function submit() {
   const item = props.items.find((i) => i.id === form.budgetItemId);
@@ -64,7 +73,10 @@ function startEdit(expense) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function confirmRemove(expense) {
-  if (window.confirm(`刪除 ${expense.date} 的「${expense.category} / ${expense.name}」${formatMoney(expense.amount, props.symbol)}？`)) {
+  const message = expense._pending === 'new'
+    ? `取消新增 ${expense.date} 的「${expense.category} / ${expense.name}」？這筆還沒儲存，取消後不會送到試算表。`
+    : `刪除 ${expense.date} 的「${expense.category} / ${expense.name}」${formatMoney(expense.amount, props.symbol)}？會先加入待儲存清單，按「全部儲存」後才真的刪除。`;
+  if (window.confirm(message)) {
     emit('remove', expense);
   }
 }
@@ -84,8 +96,9 @@ function confirmRemove(expense) {
       <label>金額 <input v-model.number="form.amount" type="number" min="0" step="1" required placeholder="0" /></label>
       <label>備註 <input v-model="form.note" placeholder="選填" /></label>
       <div class="row">
-        <button class="primary" type="submit" :disabled="saving">{{ form.id ? '儲存修改' : '新增記錄' }}</button>
+        <button class="primary" type="submit" :disabled="saving">加入待儲存</button>
         <button v-if="form.id" type="button" @click="Object.assign(form, { id: '', amount: null, note: '' })">取消編輯</button>
+        <span class="muted small">加入後可接著記下一筆，按上方「全部儲存」才一次送到試算表。</span>
       </div>
     </form>
     <p v-if="yearItems.length === 0" class="muted">
@@ -110,14 +123,26 @@ function confirmRemove(expense) {
     <table>
       <thead><tr><th>日期</th><th>條目</th><th class="num">金額</th><th>備註</th><th></th></tr></thead>
       <tbody>
-        <tr v-for="expense in visible" :key="expense.id">
+        <tr
+          v-for="expense in visible" :key="expense.id"
+          :class="{ 'pending-delete': expense._pending === 'delete', 'pending-modified': expense._pending && expense._pending !== 'delete' }"
+        >
           <td>{{ expense.date }}</td>
-          <td>{{ expense.category }} / {{ expense.name }}</td>
+          <td>
+            {{ expense.category }} / {{ expense.name }}
+            <span v-if="expense._pending === 'delete'" class="tag pending-tag">待刪除</span>
+            <span v-else-if="expense._pending" class="tag pending-tag">未儲存</span>
+          </td>
           <td class="num">{{ formatMoney(expense.amount, symbol) }}</td>
           <td class="muted">{{ expense.note }}</td>
           <td class="actions">
-            <button @click="startEdit(expense)">編輯</button>
-            <button class="danger" @click="confirmRemove(expense)">刪除</button>
+            <template v-if="expense._pending === 'delete'">
+              <button :disabled="saving" @click="emit('cancel-remove', expense)">取消刪除</button>
+            </template>
+            <template v-else>
+              <button :disabled="saving" @click="startEdit(expense)">編輯</button>
+              <button class="danger" :disabled="saving" @click="confirmRemove(expense)">刪除</button>
+            </template>
           </td>
         </tr>
       </tbody>
